@@ -14,7 +14,13 @@ const LOWER = new Set(['root', 'pelvis', 'thigh_l', 'calf_l', 'foot_l', 'ball_l'
 let SRC = null; export const CLIPS = {};
 
 export async function loadCharacters(url, onProgress) {
-  const gltf = await new GLTFLoader().loadAsync(url, e => onProgress && e.total && onProgress(e.loaded / e.total));
+  // Zelf inlezen i.p.v. via de data-URI in het bestand: dat werkt niet in elke browser (o.a. Safari op iPad).
+  const text = await getText(url, onProgress);
+  const json = JSON.parse(text);
+  const uri = json.buffers[0].uri; delete json.buffers[0].uri;
+  const b64 = uri.slice(uri.indexOf(',') + 1), bin = atob(b64), bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const gltf = await new GLTFLoader().parseAsync(makeGlb(json, bytes), '');
   SRC = gltf.scene;
   for (const c of gltf.animations) {
     CLIPS[c.name] = c;
@@ -22,6 +28,27 @@ export async function loadCharacters(url, onProgress) {
     lo.tracks = c.tracks.filter(t => LOWER.has(t.name.split('.')[0])); up.tracks = c.tracks.filter(t => !LOWER.has(t.name.split('.')[0]));
     lo.name = c.name + '_lo'; up.name = c.name + '_up'; CLIPS[lo.name] = lo; CLIPS[up.name] = up;
   }
+}
+
+// tekstbestand ophalen met voortgang (XMLHttpRequest werkt overal, ook in oudere Safari)
+function getText(url, onProgress) {
+  return new Promise((res, rej) => {
+    const x = new XMLHttpRequest(); x.open('GET', url); x.responseType = 'text';
+    x.onprogress = e => { if (onProgress && e.lengthComputable && e.total) onProgress(e.loaded / e.total); };
+    x.onload = () => (x.status === 200 || x.status === 0) && x.responseText ? res(x.responseText) : rej(new Error('Kan ' + url + ' niet laden (status ' + x.status + ')'));
+    x.onerror = () => rej(new Error('Netwerkfout bij laden van ' + url));
+    x.send();
+  });
+}
+// glTF-JSON + binaire buffer samenvoegen tot een GLB in het geheugen
+function makeGlb(json, bin) {
+  const enc = new TextEncoder().encode(JSON.stringify(json));
+  const jl = (enc.length + 3) & ~3, bl = (bin.length + 3) & ~3, total = 12 + 8 + jl + 8 + bl;
+  const buf = new ArrayBuffer(total), dv = new DataView(buf), u8 = new Uint8Array(buf);
+  dv.setUint32(0, 0x46546C67, true); dv.setUint32(4, 2, true); dv.setUint32(8, total, true);
+  dv.setUint32(12, jl, true); dv.setUint32(16, 0x4E4F534A, true); u8.fill(0x20, 20, 20 + jl); u8.set(enc, 20);
+  const o = 20 + jl; dv.setUint32(o, bl, true); dv.setUint32(o + 4, 0x004E4942, true); u8.set(bin, o + 8);
+  return buf;
 }
 
 // kleur per lichaamsdeel op basis van het bot met het meeste gewicht

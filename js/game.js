@@ -18,7 +18,7 @@ const canvas = $('c');
 let renderer, scene, cam, sun, env, W, player, clock = new THREE.Timer();
 const GFX = { laag: { pr: 1, shadow: 0 }, normaal: { pr: 1.5, shadow: 2048 }, hoog: { pr: 2, shadow: 4096 } };
 
-function setLoad(p, txt) { $('lbar').style.width = Math.round(p * 100) + '%'; if (txt) $('ltxt').textContent = txt; }
+function setLoad(p, txt) { $('lbar').style.width = Math.round(p * 100) + '%'; if (txt) { $('ltxt').textContent = txt; $('ltxt').dataset.step = txt; } }
 
 async function boot() {
   try {
@@ -395,7 +395,18 @@ function frame() {
   if ((G.state === 'play' || G.state === 'paused') && player.alive) { renderer.clearDepth(); renderer.render(player.vmScene, player.vmCam); }
 }
 window.addEventListener('error', e => { const d = $('err'); if (d) { d.textContent = 'Fout: ' + e.message; d.style.display = 'block'; } });
-boot();
+// Foutmelding op het laadscherm tonen in plaats van eeuwig te blijven hangen
+let bootDone = false;
+function showBootError(msg) {
+  if (bootDone) return;
+  const t = $('ltxt'); t.style.color = '#ff8a7a'; t.style.letterSpacing = '0'; t.style.maxWidth = '86vw'; t.style.textAlign = 'center';
+  t.textContent = 'Er ging iets mis: ' + msg + ' (' + (t.dataset.step || '') + ')';
+  if (!$('lretry')) { const b = document.createElement('button'); b.id = 'lretry'; b.textContent = 'Opnieuw proberen'; b.style.cssText = 'padding:12px 22px;font:600 15px system-ui;border-radius:10px;border:0;background:#3fa9ff;color:#fff'; b.onclick = () => location.reload(); $('loading').appendChild(b); }
+}
+window.addEventListener('error', e => showBootError(e.message || String(e.error)));
+window.addEventListener('unhandledrejection', e => showBootError((e.reason && (e.reason.message || e.reason)) + ''));
+setTimeout(() => { if (!bootDone) showBootError('laden duurt te lang'); }, 45000);
+boot().then(() => { bootDone = true; }, e => showBootError((e && e.message) || String(e)));
 // hulp voor testen in de console
 import * as PM from './player.js';
 import * as AB from './abilities.js';
