@@ -80,6 +80,7 @@ export function onKillCredit(a) {
   const k = a.kit; if (!k) return;
   if (k.ultUntil <= G.time) k.ult = Math.min(1, k.ult + 0.12);
   k.streak++;
+  if (G.match && G.match.def && G.match.def.noStreaks) return;
   for (const s of STREAKS) if (k.streak >= s.kills && !k.earned.has(s.key)) { k.earned.add(s.key); k.streaks.push(s.key); if (a === G.player) { sfx('streak'); G.onStreakEarned && G.onStreakEarned(s); } }
 }
 
@@ -114,6 +115,7 @@ export function useTac(a, point) {
   return true;
 }
 export function useLeth(a, point) {
+  if (G.match && G.match.def && G.match.def.noLethal) return false;
   const k = a.kit; const s = k && k.leth; if (!s || !a.alive) return false;
   if (s.key === 'c4' && k.c4.length) { for (const c of k.c4.splice(0)) c.fuse = 0.05; sfx('beep', a.pos); return true; }
   if (s.n < 1) return false;
@@ -349,11 +351,9 @@ function updateDrone(d, dt) {
 }
 
 // ---------------- per frame ----------------
-export function initAbilities(sc) {
-  scene = sc;
-  const W = G.world, los0 = W.los.bind(W); W.losRaw = los0;
-  W.los = (a, b) => los0(a, b) && !smokeBlocks(a, b);
-}
+export function initAbilities(sc) { scene = sc; }
+// rook blokkeert zicht: per map opnieuw aanhaken
+export function hookWorld(W) { const los0 = W.los.bind(W); W.losRaw = los0; W.los = (a, b) => los0(a, b) && !smokeBlocks(a, b); }
 export function updateAbilities(dt) {
   for (let i = G.timers.length - 1; i >= 0; i--) if (G.time >= G.timers[i].at) { const t = G.timers.splice(i, 1)[0]; t.fn(); }
   for (const o of objs) { const n = Math.max(1, Math.ceil(dt / 0.012)); for (let k = 0; k < n && !o.done; k++) stepThrowable(o, dt / n); }

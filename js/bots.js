@@ -1,6 +1,6 @@
 // AI-soldaten met eigen speelstijl: zien, horen, onthouden, dekking zoeken, uitrusting gebruiken en samenwerken.
 import * as THREE from 'three';
-import { G, V3, clamp, lerp, damp, rand, pick, angDiff } from './util.js';
+import { G, V3, clamp, lerp, damp, rand, pick, angDiff, SHIELD } from './util.js';
 import { WEAPONS } from './guns.js';
 import { makeSoldier, setSoldierWeapon, CLIPS } from './models.js';
 import { fireBullet, makeNoise } from './combat.js';
@@ -10,9 +10,9 @@ import { makeKit, mods, useTac, useLeth, useUlt, useStreak, activeC4 } from './a
 
 const D = Math.PI / 180;
 export const DIFF = {
-  easy: { react: [0.55, 0.9], err: 7, settle: 0.9, turn: 3.2, spread: 2.2, burst: [2, 5], fov: 100 },
-  normal: { react: [0.32, 0.6], err: 4.5, settle: 0.6, turn: 4.8, spread: 1.45, burst: [3, 7], fov: 120 },
-  hard: { react: [0.2, 0.38], err: 2.8, settle: 0.4, turn: 7, spread: 1.05, burst: [4, 9], fov: 140 },
+  easy: { react: [0.65, 1.05], err: 8.5, settle: 1.05, turn: 3, spread: 2.7, burst: [2, 5], fov: 100 },
+  normal: { react: [0.42, 0.75], err: 6, settle: 0.75, turn: 4.2, spread: 1.8, burst: [3, 7], fov: 120 },
+  hard: { react: [0.26, 0.46], err: 3.8, settle: 0.5, turn: 6, spread: 1.3, burst: [4, 9], fov: 140 },
 };
 // speelstijlen: elk een eigen personage, uitrusting en gedrag
 const BASE = { chase: 0.5, flank: 0.3, hold: 0, follow: 0, crouch: 0.25, strafe: 1, retreat: 0.3, hear: 36, tacUse: 0.4, lethUse: 0.4, aim: 1, push: false, coverReload: false, sprint: false };
@@ -55,7 +55,7 @@ export class Bot {
   }
   get D() { return DIFF[G.settings.diff] || DIFF.normal; }
   spawn(s) {
-    this.pos.set(s.x, s.y, s.z); this.vel.set(0, 0, 0); this.yaw = this.lookYaw = s.yaw; this.pitch = 0; this.hp = 100; this.alive = true; this.mag = WEAPONS[this.weaponKey].mag;
+    this.pos.set(s.x, s.y, s.z); this.vel.set(0, 0, 0); this.yaw = this.lookYaw = s.yaw; this.pitch = 0; this.hp = 100; this.shield = SHIELD; this.alive = true; this.mag = WEAPONS[this.weaponKey].mag;
     this.reloadT = -1; this.target = null; this.mem.clear(); this.path = null; this.goal = null; this.crouch = false; this.alert = 0; this.lastHit = -9;
     this.mode = null; this.hold = null; this.commit = null; this.pushUntil = 0;
     const S = this.S; S.root.visible = true; S.root.position.copy(this.pos); S.root.rotation.y = this.yaw + Math.PI;
@@ -216,6 +216,14 @@ export class Bot {
     // keuze: najagen of niet (besluit blijft een paar seconden staan)
     if (known && (!this.commit || this.commit.a !== known.a || t - this.commit.t > 6)) this.commit = { a: known.a, chase: Math.random() < st.chase || this.pushUntil > t, t };
     const chase = known && this.commit && this.commit.chase;
+    // doel van de spelmodus (zone, bom, bom-plek)
+    const og = G.match && G.match.def && G.match.def.botGoal ? G.match.def.botGoal(this) : null;
+    if (og && (!chase || og.urgent)) {
+      this.mode = 'obj'; this.hold = null; const d = Math.hypot(og.pos.x - this.pos.x, og.pos.z - this.pos.z) + Math.abs(og.pos.y - this.pos.y);
+      if (d > og.r) { if (!this.goal || this.goal.distanceTo(og.pos) > Math.max(1, og.r) || !this.path) this.setPath(og.pos); this.sprint = d > 14; }
+      else { this.path = null; this.goal = null; this.crouch = !!og.crouch; const c = this.enemyCenter().sub(this.pos); this.lookYaw = Math.atan2(-c.x, -c.z) + Math.sin(t * 0.5 + this.phase) * 0.7; }
+      return;
+    }
     // Hospik: bij een teamgenoot blijven
     if (st.follow && !chase) { if (this.followAlly()) return; }
     // Kampeerder/Uitkijk/Verdediger: vaste plek innemen
@@ -256,10 +264,10 @@ export class Bot {
   holdSpot() {
     const st = this.st, W = G.world, t = G.time;
     if (!this.hold || t > this.hold.until) {
-      const side = this.team === 0 ? -1 : 1; let c = W.hotspots.slice();
+      let c = W.hotspots.slice();
       if (st.holdPref === 'high') c = c.filter(h => h.y > 2);
-      else if (st.holdPref === 'mid') c = c.filter(h => Math.abs(h.x) < 14 && h.y > -1);
-      else c = c.filter(h => h.x * side > -6 && Math.abs(h.x) < 19);
+      else if (st.holdPref === 'mid') c = c.filter(h => { const t = W.prog(h); return t > 0.3 && t < 0.7 && h.y > -1; });
+      else c = c.filter(h => { const t = W.prog(h); return this.team === 0 ? t > 0.1 && t < 0.6 : t > 0.4 && t < 0.9; });
       // niet op dezelfde plek als een teamgenoot
       c = c.filter(h => !G.bots.some(b => b !== this && b.team === this.team && b.hold && b.hold.spot.distanceTo(h) < 4));
       if (!c.length) c = W.hotspots.slice();

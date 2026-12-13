@@ -61,6 +61,8 @@ export function fireBullet(shooter, o, d, wkey, from, showTracer = true) {
 
 export function applyDamage(target, dmg, attacker, zone, dir, wkey) {
   if (!target.alive || G.state === 'end') return;
+  // schild vangt eerst de schade op (laadt niet vanzelf op), daarna gaat het van je HP af
+  if (target.shield > 0) { const a = Math.min(target.shield, dmg); target.shield -= a; dmg -= a; target.shieldHitT = G.time; if (target.shield <= 0 && target.onShieldBreak) target.onShieldBreak(); }
   target.hp -= dmg; target.lastHit = G.time; target.lastAttacker = attacker;
   // Havik: geraakte vijanden gloeien 2 s op
   if (attacker && attacker.kit && attacker.kit.char === 'havik' && attacker !== target) { target.pingUntil = G.time + 2; if (attacker.remember && target.pos) attacker.remember(target, true, 1); }

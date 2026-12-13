@@ -165,13 +165,20 @@ export class World {
   los(a, b) { const d = new V3().subVectors(b, a), L = d.length(); if (L < 0.01) return true; d.divideScalar(L); return !this.ray(a, d, L - 0.05); }
 }
 
-// ---------------- de map: Nexus ----------------
-export function buildNexus(scene) {
+// ---------------- bouwstenen voor alle maps ----------------
+let MATS = null;
+function materials() {
+  if (MATS) return MATS;
   makeTextures();
-  const W = new World();
   const std = (o) => new THREE.MeshStandardMaterial(o);
+  TEX.snow = canvasTex(512, (g, s) => { g.fillStyle = '#e9eff5'; g.fillRect(0, 0, s, s); noise(g, s, ['#d5dee8', '#f8fbff', '#c9d4e0'], 16000, 2.5, 0.5); grime(g, s, '#b9c7d6', 14, 0.25); });
+  TEX.wood = canvasTex(256, (g, s) => { g.fillStyle = '#6b4a30'; g.fillRect(0, 0, s, s); for (let y = 0; y < s; y += 32) { g.fillStyle = y % 64 ? '#5d3f28' : '#74513a'; g.fillRect(0, y, s, 30); g.fillStyle = '#3a2718'; g.fillRect(0, y + 30, s, 2); } noise(g, s, ['#4b331f', '#86603f'], 5000, 2, 0.4); });
+  TEX.brick = canvasTex(256, (g, s) => { g.fillStyle = '#5e5650'; g.fillRect(0, 0, s, s); for (let y = 0, r = 0; y < s; y += 16, r++) for (let x = (r % 2) * -16; x < s; x += 32) { g.fillStyle = ['#8a4a36', '#7c4130', '#955440'][(x + y) % 3 & 3] || '#8a4a36'; g.fillRect(x + 1, y + 1, 30, 14); } noise(g, s, ['#0003', '#fff1'], 3000, 2, 0.5); });
+  TEX.carpet = canvasTex(256, (g, s) => { g.fillStyle = '#3d4654'; g.fillRect(0, 0, s, s); noise(g, s, ['#343c48', '#47505e', '#2d343e'], 12000, 1.5, 0.6); g.strokeStyle = '#2a3039'; g.lineWidth = 2; g.strokeRect(0, 0, s, s); });
+  TEX.plaster = canvasTex(256, (g, s) => { g.fillStyle = '#d9d6cf'; g.fillRect(0, 0, s, s); noise(g, s, ['#cfccc5', '#e4e1db'], 6000, 2, 0.4); g.fillStyle = '#9b978f'; g.fillRect(0, s - 10, s, 10); });
+  TEX.asphalt = canvasTex(512, (g, s) => { g.fillStyle = '#3b3d40'; g.fillRect(0, 0, s, s); noise(g, s, ['#2f3134', '#4a4c50', '#26282a'], 20000, 2, 0.5); grime(g, s, '#222', 10, 0.3); g.fillStyle = '#d8d4c8'; g.fillRect(s * 0.48, 0, s * 0.04, s * 0.4); });
   const tx = (t, r) => { const c = t.clone(); c.needsUpdate = true; if (r) c.repeat.set(r, r); return c; };
-  const M = {
+  MATS = {
     panel: std({ map: TEX.panel, roughness: 0.55, metalness: 0.35 }),
     dark: std({ map: TEX.dark, roughness: 0.45, metalness: 0.6 }),
     floor: std({ map: TEX.floor, roughness: 0.6, metalness: 0.5 }),
@@ -188,23 +195,40 @@ export function buildNexus(scene) {
     contR: std({ map: TEX.cont('#8a2f22'), roughness: 0.6, metalness: 0.4 }),
     contB: std({ map: TEX.cont('#26527a'), roughness: 0.6, metalness: 0.4 }),
     contG: std({ map: TEX.cont('#4d5a36'), roughness: 0.6, metalness: 0.4 }),
+    contY: std({ map: TEX.cont('#b8862a'), roughness: 0.6, metalness: 0.4 }),
+    snow: std({ map: TEX.snow, roughness: 0.92, metalness: 0 }),
+    ice: std({ color: '#a9d4ea', roughness: 0.12, metalness: 0.1 }),
+    wood: std({ map: TEX.wood, roughness: 0.8, metalness: 0 }),
+    brick: std({ map: TEX.brick, roughness: 0.85, metalness: 0 }),
+    carpet: std({ map: TEX.carpet, roughness: 0.95, metalness: 0 }),
+    plaster: std({ map: TEX.plaster, roughness: 0.9, metalness: 0 }),
+    asphalt: std({ map: TEX.asphalt, roughness: 0.9, metalness: 0 }),
+    hull: std({ color: '#7a2a22', roughness: 0.6, metalness: 0.4 }),
+    navy: std({ color: '#26364a', roughness: 0.55, metalness: 0.4 }),
+    leaf: std({ color: '#3e6b3a', roughness: 0.9, metalness: 0, flatShading: true }),
+    bark: std({ color: '#4b3828', roughness: 0.9 }),
+    red: std({ color: '#b0302a', roughness: 0.5, metalness: 0.2 }),
+    warm: std({ color: '#332', emissive: '#ffd9a0', emissiveIntensity: 1.4, roughness: 0.3 }),
   };
-  W.mats = M;
+  return MATS;
+}
+function mapKit(W, root) {
+  const M = materials(); W.mats = M;
   const box = (x0, y0, z0, x1, y1, z1, mat, o) => W.box(x0, y0, z0, x1, y1, z1, mat, o);
-  const floor = (x0, z0, x1, z1, y, mat, o = {}) => box(x0, y - 0.4, z0, x1, y, z1, mat, Object.assign({ floor: true, surf: mat === M.dust ? 'dust' : 'metal' }, o));
+  const floor = (x0, z0, x1, z1, y, mat, o = {}) => box(x0, y - (o.th || 0.4), z0, x1, y, z1, mat, Object.assign({ floor: true, surf: mat === M.dust || mat === M.snow ? 'dust' : 'metal' }, o));
   // muur langs x of z met openingen [pos, breedte, onder, boven]
-  function wall(ax, az, bx, bz, y0, y1, th, mat, ops = []) {
+  function wall(ax, az, bx, bz, y0, y1, th, mat, ops = [], frame = true) {
     const hz = az === bz, L = hz ? bx - ax : bz - az; let cur = 0;
     const seg = (s0, s1, a, b) => { if (s1 - s0 < 0.02 || b - a < 0.02) return; if (hz) box(ax + s0, a, az - th / 2, ax + s1, b, az + th / 2, mat); else box(ax - th / 2, a, az + s0, ax + th / 2, b, az + s1, mat); };
     for (const [p, w, lo, hi] of ops.slice().sort((a, b) => a[0] - b[0])) { const s0 = p - w / 2 - (hz ? ax : az), s1 = s0 + w; seg(cur, s0, y0, y1); seg(s0, s1, y0, lo); seg(s0, s1, hi, y1); cur = s1;
-      // deurlijst met licht
+      if (!frame) continue;
       if (hz) { box(ax + s0 - 0.12, lo, az - th / 2 - 0.05, ax + s0, hi, az + th / 2 + 0.05, M.trim, { col: false }); box(ax + s1, lo, az - th / 2 - 0.05, ax + s1 + 0.12, hi, az + th / 2 + 0.05, M.trim, { col: false }); }
       else { box(ax - th / 2 - 0.05, lo, az + s0 - 0.12, ax + th / 2 + 0.05, hi, az + s0, M.trim, { col: false }); box(ax - th / 2 - 0.05, lo, az + s1, ax + th / 2 + 0.05, hi, az + s1 + 0.12, M.trim, { col: false }); }
     }
     seg(cur, L, y0, y1);
   }
   function stairs(x0, z0, x1, z1, yBot, yTop, dir, mat = M.floor) { // dir: 'x+','x-','z+','z-' = richting omhoog
-    const n = Math.round((yTop - yBot) / 0.4), alongX = dir[0] === 'x', len = alongX ? x1 - x0 : z1 - z0, tr = len / n;
+    const n = Math.max(1, Math.round((yTop - yBot) / 0.4)), alongX = dir[0] === 'x', len = alongX ? x1 - x0 : z1 - z0, tr = len / n;
     for (let i = 0; i < n; i++) {
       const h = yBot + (i + 1) * (yTop - yBot) / n; const k = dir[1] === '+' ? i : n - 1 - i;
       if (alongX) box(x0 + k * tr, yBot - 0.4, z0, x0 + (k + 1) * tr, h, z1, mat, { floor: true, stair: true });
@@ -222,7 +246,58 @@ export function buildNexus(scene) {
   const crate = (x, z, s = 1.2, y = 0) => box(x - s / 2, y, z - s / 2, x + s / 2, y + s, z + s / 2, M.crate, { uv: s, surf: 'metal' });
   const container = (x, z, rot, mat, y = 0) => { const w = rot ? 2.4 : 6, d = rot ? 6 : 2.4; box(x - w / 2, y, z - d / 2, x + w / 2, y + 2.6, z + d / 2, mat, { uv: 3 }); };
   const strip = (x0, y0, z0, x1, y1, z1, m) => box(x0, y0, z0, x1, y1, z1, m, { col: false });
+  // buitenrand rond een vereniging van rechthoeken [x0,z0,x1,z1] (gehele meters): muur, reling of lage rand per stuk
+  function perimeter(rects, style) {
+    const ins = (x, z) => rects.some(r => x >= r[0] && x < r[2] && z >= r[1] && z < r[3]);
+    const segs = new Map(); const addE = (k, a) => { let l = segs.get(k); if (!l) segs.set(k, l = []); l.push(a); };
+    let mx0 = 1e9, mx1 = -1e9, mz0 = 1e9, mz1 = -1e9; for (const r of rects) { mx0 = Math.min(mx0, r[0]); mz0 = Math.min(mz0, r[1]); mx1 = Math.max(mx1, r[2]); mz1 = Math.max(mz1, r[3]); }
+    for (let x = mx0; x < mx1; x++) for (let z = mz0; z < mz1; z++) { if (!ins(x, z)) continue;
+      if (!ins(x, z - 1)) addE('h,' + z + ',-1', x); if (!ins(x, z + 1)) addE('h,' + (z + 1) + ',1', x);
+      if (!ins(x - 1, z)) addE('v,' + x + ',-1', z); if (!ins(x + 1, z)) addE('v,' + (x + 1) + ',1', z); }
+    for (const [k, list] of segs) {
+      const [o, line, sg] = k.split(','), L = +line, sgn = +sg; list.sort((a, b) => a - b);
+      let s0 = list[0], prev = list[0];
+      const emit = (a, b) => { const st = style({ o, line: L, out: sgn, a, b }); if (!st) return; const th = st.th || 0.8, y0 = st.y0 || 0, h = st.h || 6, mat = st.mat || M.concrete;
+        if (st.rail) { if (o === 'h') rail(a, L - 0.05, b, L + 0.05, y0); else rail(L - 0.05, a, L + 0.05, b, y0); return; }
+        const n0 = sgn > 0 ? L : L - th, n1 = sgn > 0 ? L + th : L;
+        const op = { uv: 3, shoot: !st.inv }, mm = st.inv ? null : mat;
+        if (o === 'h') box(a - th, y0, n0, b + th, y0 + h, n1, mm, op); else box(n0, y0, a - th, n1, y0 + h, b + th, mm, op); };
+      for (let i = 1; i < list.length; i++) { if (list[i] !== prev + 1) { emit(s0, prev + 1); s0 = list[i]; } prev = list[i]; }
+      emit(s0, prev + 1);
+    }
+  }
+  // rechthoek min gaten -> lijst rechthoeken
+  function subtract(r, holes) {
+    let out = [r];
+    for (const h of holes) { const nx = []; for (const a of out) {
+      if (h[0] >= a[2] || h[2] <= a[0] || h[1] >= a[3] || h[3] <= a[1]) { nx.push(a); continue; }
+      if (h[1] > a[1]) nx.push([a[0], a[1], a[2], h[1]]); if (h[3] < a[3]) nx.push([a[0], h[3], a[2], a[3]]);
+      const z0 = Math.max(a[1], h[1]), z1 = Math.min(a[3], h[3]);
+      if (h[0] > a[0]) nx.push([a[0], z0, h[0], z1]); if (h[2] < a[2]) nx.push([h[2], z0, a[2], z1]);
+    } out = nx; }
+    return out;
+  }
+  const slab = (r, y, mat, holes = [], th = 0.4, under) => { for (const q of subtract(r, holes)) { floor(q[0], q[1], q[2], q[3], y, mat, { th }); if (under) box(q[0], y - th - 0.02, q[1], q[2], y - th, q[3], under, { col: false }); } };
+  const tree = (x, z, s = 1) => { const g = new THREE.Group(); const t = new THREE.Mesh(new THREE.CylinderGeometry(0.18 * s, 0.25 * s, 2.4 * s, 7), M.bark); t.position.y = 1.2 * s; g.add(t);
+    for (const [y, r] of [[2.6, 1.5], [3.5, 1.2], [4.3, 0.8]]) { const c = new THREE.Mesh(new THREE.IcosahedronGeometry(r * s, 0), M.leaf); c.position.y = y * s; c.rotation.y = rand(0, 3); g.add(c); }
+    g.position.set(x, 0, z); root.add(g); bakeStatic(g, root, true); box(x - 0.25 * s, 0, z - 0.25 * s, x + 0.25 * s, 2.4 * s, z + 0.25 * s, null, { surf: 'wood' }); };
+  const pine = (x, z, s = 1, y = 0) => { const g = new THREE.Group(); const t = new THREE.Mesh(new THREE.CylinderGeometry(0.15 * s, 0.22 * s, 1.6 * s, 6), M.bark); t.position.y = 0.8 * s; g.add(t);
+    for (const [yy, r, h] of [[1.6, 1.6, 2.2], [2.7, 1.2, 1.9], [3.7, 0.8, 1.6]]) { const c = new THREE.Mesh(new THREE.ConeGeometry(r * s, h * s, 7), M.leaf); c.position.y = yy * s; g.add(c); const sn = new THREE.Mesh(new THREE.ConeGeometry(r * s * 0.7, h * s * 0.45, 7), M.snow); sn.position.y = yy * s + h * s * 0.32; g.add(sn); }
+    g.position.set(x, y, z); root.add(g); bakeStatic(g, root, true); box(x - 0.25 * s, y, z - 0.25 * s, x + 0.25 * s, y + 2 * s, z + 0.25 * s, null, { surf: 'wood' }); };
+  const tank = (x, z, r, h, mat, y = 0) => { const g = new THREE.Group(); const c = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 20), mat); c.position.y = h / 2; g.add(c);
+    const top = new THREE.Mesh(new THREE.SphereGeometry(r, 20, 6, 0, Math.PI * 2, 0, 0.5), mat); top.position.y = h - r * 0.12; g.add(top);
+    for (let i = 0; i < 3; i++) { const b = new THREE.Mesh(new THREE.TorusGeometry(r + 0.03, 0.06, 4, 24), M.trim); b.rotation.x = Math.PI / 2; b.position.y = 0.4 + i * (h - 0.8) / 2; g.add(b); }
+    g.position.set(x, y, z); root.add(g); bakeStatic(g, root, true); const q = r * 0.86; box(x - q, y, z - q, x + q, y + h, z + q, null); };
+  const car = (x, z, rot, col) => { const m = new THREE.MeshStandardMaterial({ color: col, roughness: 0.35, metalness: 0.6 }); const w = rot ? 1.9 : 4.4, d = rot ? 4.4 : 1.9;
+    box(x - w / 2, 0.25, z - d / 2, x + w / 2, 1.05, z + d / 2, m, { surf: 'metal' }); const cw = rot ? 1.7 : 2.4, cd = rot ? 2.4 : 1.7;
+    box(x - cw / 2, 1.05, z - cd / 2, x + cw / 2, 1.6, z + cd / 2, M.glass, { surf: 'metal' }); box(x - w / 2 + 0.2, 0, z - d / 2 + 0.2, x + w / 2 - 0.2, 0.25, z + d / 2 - 0.2, M.trim, { col: false }); };
+  const light = (x, y, z, col = '#cfe8ff', i = 6, d = 10) => { const L = new THREE.PointLight(col, i, d, 2); L.position.set(x, y, z); root.add(L); };
+  return { M, box, floor, wall, stairs, rail, crate, container, strip, perimeter, subtract, slab, tree, pine, tank, car, light };
+}
 
+// ---------------- de map: Nexus ----------------
+function buildNexus(W, root, K) {
+  const { M, box, floor, wall, stairs, rail, crate, container, strip, perimeter } = K;
   // ---- grond (met gaten voor de trappen naar de tunnel) ----
   const Y = { U: 3.6, B: -3.2 };
   // buiten: stof; binnen hal/labs: metaal
@@ -251,8 +326,19 @@ export function buildNexus(scene) {
   rail(15, -1.75, 19, -1.65, 0); rail(15, 1.65, 19, 1.75, 0); rail(15, -1.6, 15.1, 1.6, 0);
 
   // ---- buitenmuren van de map ----
-  wall(-30, -22, 30, -22, 0, 7, 1, M.concrete); wall(-30, 22, 30, 22, 0, 7, 1, M.concrete);
-  wall(-30, -22, -30, 22, 0, 7, 1, M.concrete); wall(30, -22, 30, 22, 0, 7, 1, M.concrete);
+  perimeter([[-30, -22, 30, 22], [-16, -36, 16, -22]], () => ({ h: 7, mat: M.concrete }));
+  // ---- noordelijk radarterrein (uitbreiding): open plaats met radartoren ----
+  floor(-16, -36, 16, -22, 0, M.dust);
+  wall(-16, -22.5, 16, -22.5, 0, 4, 1, M.concrete, [[-11, 3.5, 0, 3], [0, 4, 0, 3], [11, 3.5, 0, 3]]);
+  box(-4, 0, -33, 4, 3.6, -27, M.dark, { floor: true, uv: 3 }); box(-4, 3.59, -33, 4, 3.62, -27, M.floor, { col: false });
+  stairs(-10, -31.5, -4, -29.5, 0, 3.6, 'x+'); stairs(4, -30.5, 10, -28.5, 0, 3.6, 'x-');
+  rail(-10, -31.6, -4, -31.5, 0.2); rail(4, -28.5, 10, -28.4, 0.2);
+  rail(-4, -33.1, 4, -33, 3.6); rail(-4, -27, 4, -26.9, 3.6); rail(-4.1, -33, -4, -31.6, 3.6); rail(-4.1, -29.4, -4, -27, 3.6); rail(4, -33, 4.1, -30.6, 3.6); rail(4, -28.4, 4.1, -27, 3.6);
+  { const dish = new THREE.Group(); const m1 = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.35, 4, 10), M.trim); m1.position.y = 2; dish.add(m1);
+    const d = new THREE.Mesh(new THREE.SphereGeometry(2.4, 20, 10, 0, Math.PI * 2, 0, 0.9), M.panel); d.position.y = 4.4; d.rotation.x = -0.9; dish.add(d);
+    dish.position.set(0, 3.6, -31.5); root.add(dish); bakeStatic(dish, root, true); box(-0.4, 3.6, -31.9, 0.4, 7.6, -31.1, null); }
+  crate(-13, -33); crate(-13, -31.8, 1.1); crate(13, -26); crate(13.2, -33.5, 1.3); crate(-7, -24.5); crate(7, -24.5, 1.1);
+  box(-14, 0, -28.5, -11, 1.1, -28, M.dark); box(11, 0, -30, 14, 1.1, -29.5, M.dark); container(-8, -35, 0, M.contR); container(9, -35, 0, M.contG);
 
   // ---- centrale reactorhal ----
   const HH = 8;
@@ -279,9 +365,9 @@ export function buildNexus(scene) {
     for (let i = 0; i < 5; i++) { const r = new THREE.Mesh(new THREE.TorusGeometry(2.05, 0.12, 8, 32), M.trim); r.rotation.x = Math.PI / 2; r.position.y = 0.6 + i * 1.7; core.add(r); }
     for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2; const b = new THREE.Mesh(new THREE.BoxGeometry(0.5, HH, 0.4), M.panel); b.position.set(Math.cos(a) * 2.05, HH / 2, Math.sin(a) * 2.05); b.rotation.y = -a; core.add(b); }
     const base = new THREE.Mesh(new THREE.CylinderGeometry(2.8, 3, 0.6, 24), M.dark); base.position.y = 0.3; core.add(base);
-    core.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } }); core.remove(glow); scene.add(core); bakeStatic(core, scene, true); glow.position.add(core.position); scene.add(glow); W.reactorGlow = glow;
+    core.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } }); core.remove(glow); root.add(core); bakeStatic(core, root, true); glow.position.add(core.position); root.add(glow); W.reactorGlow = glow;
     box(-1.9, 0, -1.9, 1.9, HH, 1.9, null); box(-2.8, 0, -2.8, 2.8, 0.6, 2.8, null, { floor: true });
-    const L = new THREE.PointLight('#5ee7ff', 30, 18, 1.6); L.position.set(0, 3, 0); scene.add(L);
+    const L = new THREE.PointLight('#5ee7ff', 30, 18, 1.6); L.position.set(0, 3, 0); root.add(L);
   }
   crate(-6, -2.5); crate(-6, -1.3, 1.1); crate(6, 2.5); crate(6, 1.3, 1.1); crate(-4.5, 3, 1.0); crate(4.5, -3, 1.0);
   box(-3, 0, -6.8, 3, 1.1, -6.3, M.dark); box(-3, 0, 6.3, 3, 1.1, 6.8, M.dark);
@@ -318,7 +404,7 @@ export function buildNexus(scene) {
   // labtafels en kasten als dekking
   for (const [x, z] of [[-12.4, 12.8], [-5.4, 12.8], [1.6, 12.8], [8.6, 12.8], [-8.6, 18], [-1.6, 18.2], [5.4, 18], [12.4, 18.2]]) { box(x - 0.8, 0, z - 0.45, x + 0.8, 0.95, z + 0.45, M.dark, { surf: 'metal' }); strip(x - 0.75, 0.95, z - 0.4, x + 0.75, 0.98, z + 0.4, M.panel); }
   for (const [x, z] of [[-13.4, 12], [13.4, 19.2], [-6.6, 19.3], [6.6, 11.7]]) box(x - 0.4, 0, z - 0.5, x + 0.4, 2.2, z + 0.5, M.panel);
-  const winLight = (x, z) => { const L = new THREE.PointLight('#cfe8ff', 6, 9, 2); L.position.set(x, 3, z); scene.add(L); };
+  const winLight = (x, z) => { const L = new THREE.PointLight('#cfe8ff', 6, 9, 2); L.position.set(x, 3, z); root.add(L); };
   winLight(-7, 15); winLight(7, 15);
   // strook buiten het lab
   crate(-12, 9.6); crate(12, 9.6); crate(-16, 13, 1.3); crate(16, 18, 1.3); container(-20, 17, 1, M.contB); container(20, 13, 1, M.contR);
@@ -337,7 +423,7 @@ export function buildNexus(scene) {
     const nose = new THREE.Mesh(new THREE.ConeGeometry(1.4, 2.4, 4), M.dark); nose.rotation.z = s * Math.PI / 2; nose.position.set(-s * 3.6, 2.4, 0); ship.add(nose);
     for (const z of [-2.4, 2.4]) { const e = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 2, 12), M.dark); e.rotation.z = Math.PI / 2; e.position.set(s * 1.5, 2.6, z); ship.add(e); const fl = new THREE.Mesh(new THREE.CircleGeometry(0.45, 12), acc); fl.rotation.y = s * Math.PI / 2; fl.position.set(s * 2.52, 2.6, z); ship.add(fl); }
     for (const [x, z] of [[-1.8, -1.2], [1.8, -1.2], [-1.8, 1.2], [1.8, 1.2]]) { const l = new THREE.Mesh(new THREE.BoxGeometry(0.15, 1.6, 0.15), M.trim); l.position.set(x, 0.8, z); ship.add(l); }
-    ship.position.set(s * 26.5, 0, 0); scene.add(ship); bakeStatic(ship, scene, true);
+    ship.position.set(s * 26.5, 0, 0); root.add(ship); bakeStatic(ship, root, true);
     box(s * 26.5 - 2.5, 1.6, -1.6, s * 26.5 + 2.5, 3.2, 1.6, null);
     for (const [x, z] of [[-1.8, -1.2], [1.8, -1.2], [-1.8, 1.2], [1.8, 1.2]]) box(s * 26.5 + x - 0.1, 0, z - 0.1, s * 26.5 + x + 0.1, 1.6, z + 0.1, null);
     crate(s * 23, -6); crate(s * 23, 6); crate(s * 28.5, -7.5); crate(s * 28.5, 7.5, 1.1);
@@ -346,16 +432,236 @@ export function buildNexus(scene) {
     box(s * 20.5 - 0.25, 0, -7.4, s * 20.5 + 0.25, 1.1, -4.6, M.dark); box(s * 20.5 - 0.25, 0, 4.6, s * 20.5 + 0.25, 1.1, 7.4, M.dark);
   }
 
-  W.finalize(scene);
-  W.bounds = { x0: -29.5, x1: 29.5, z0: -21.5, z1: 21.5 };
+  W.bounds = { x0: -29.5, x1: 29.5, z0: -35.5, z1: 21.5 };
   W.spawns = {
-    0: [[-27, -6], [-27, 6], [-24, -3.5], [-24, 3.5], [-23, 0], [-24, -8], [-24, 8]].map(([x, z]) => ({ x, z, y: 0, yaw: -Math.PI / 2 })),
-    1: [[27, -6], [27, 6], [24, -3.5], [24, 3.5], [23, 0], [24, -8], [24, 8]].map(([x, z]) => ({ x, z, y: 0, yaw: Math.PI / 2 })),
-    mid: [[-16, -12], [16, -12], [-16, 18], [16, 14], [0, -20], [0, 21], [-12, 4], [12, -4]].map(([x, z]) => ({ x, z, y: 0, yaw: 0 })),
+    0: [[-27, -6], [-27, 6], [-24, -3.5], [-24, 3.5], [-23, 0], [-24, -8], [-24, 8]].map(([x, z]) => ({ x, z, y: 0 })),
+    1: [[27, -6], [27, 6], [24, -3.5], [24, 3.5], [23, 0], [24, -8], [24, 8]].map(([x, z]) => ({ x, z, y: 0 })),
+    mid: [[-16, -12], [16, -12], [-16, 18], [16, 14], [0, -20], [5, 21], [-12, 4], [12, -4], [-12, -33], [12, -31]].map(([x, z]) => ({ x, z, y: 0 })),
   };
   W.hotspots = [[0, -4.5, 0], [0, 4.5, 0], [0, -15.5, Y.U], [-8, -14, 0], [8, -14, 0], [0, 15, 0], [-10, 15, 0], [10, 15, 0], [0, 0, Y.B], [-12, 0, Y.B], [12, 0, Y.B],
-    [-8.7, 0, Y.U], [8.7, 0, Y.U], [-14, -4, 0], [14, 4, 0], [-17, -15, 0], [17, -15, 0], [-17, 18, 0], [17, 13, 0]].map(([x, z, y]) => new V3(x, y, z));
-  W.name = 'Nexus';
+    [-8.7, 0, Y.U], [8.7, 0, Y.U], [-14, -4, 0], [14, 4, 0], [-17, -15, 0], [17, -15, 0], [-17, 18, 0], [17, 13, 0], [0, -30, Y.U], [-12, -30, 0], [12, -27, 0]];
+  W.points = { hp: [[0, 0, 0, 5], [0, -30, 3.6, 4], [0, 15, 0, 5], [0, 0, Y.B, 4], [-17, -15, 0, 5]], sites: { A: [12, -27, 0], B: [10.5, 15, 0] } };
+}
+// ---------------- de map: Haven (containerhaven met vrachtschip) ----------------
+function buildHaven(W, root, K) {
+  const { M, box, floor, wall, stairs, rail, crate, container, strip, perimeter, slab, tank, light } = K;
+  const R = [[-34, -30, 34, 16], [-46, -14, -34, 10], [34, -10, 46, 14], [-17, 16, -14, 20], [14, 16, 17, 20], [-24, 20, 24, 30]];
+  floor(-34, -30, 34, 16, 0, M.concrete, { th: 1 }); floor(-46, -14, -34, 10, 0, M.asphalt, { th: 1 }); floor(34, -10, 46, 14, 0, M.asphalt, { th: 1 });
+  perimeter(R, e => {
+    const ship = (e.o === 'h' && (e.line === 20 || e.line === 30)) || (e.o === 'v' && Math.abs(e.line) === 24 && e.a >= 20);
+    if (ship) return { h: 1.1, y0: 2.4, th: 0.3, mat: M.hull };
+    if (e.o === 'h' && e.line === 16) return { rail: true };
+    if (e.o === 'v' && e.a >= 16 && e.b <= 20) return { h: 3.6, th: 0.1, inv: true };
+    return { h: 7.5, mat: M.concrete };
+  });
+  // kade-rand en bolders
+  for (let x = -32; x <= 32; x += 8) box(x - 0.3, 0, 15, x + 0.3, 0.6, 15.6, M.trim);
+  strip(-34, 0, 15.9, 34, 0.08, 16.05, M.yellow);
+  // ---- loods (noord) met tussenverdieping ----
+  wall(-14, -16, 14, -16, 0, 7, 0.5, M.brick, [[-7, 4, 0, 4.5], [7, 4, 0, 4.5], [0, 1.8, 0, 2.4]]);
+  wall(-14, -30, -14, -16, 0, 7, 0.5, M.brick, [[-20, 2, 0, 2.6]]); wall(14, -30, 14, -16, 0, 7, 0.5, M.brick, [[-20, 2, 0, 2.6]]);
+  box(-14.3, 7, -30, 14.3, 7.4, -15.7, M.dark, { surf: 'metal' });
+  floor(-13.75, -30, 13.75, -25, 3.6, M.floor, { th: 0.3 }); floor(-13.75, -25, -12.4, -23, 3.6, M.floor, { th: 0.3 }); floor(12.4, -25, 13.75, -23, 3.6, M.floor, { th: 0.3 });
+  stairs(-12.4, -25, -7, -23, 0, 3.6, 'x-'); stairs(7, -25, 12.4, -23, 0, 3.6, 'x+');
+  rail(-11.8, -25.1, 11.8, -25, 3.6); rail(-12.4, -23, -7, -22.9, 0.2); rail(7, -23, 12.4, -22.9, 0.2); rail(-13.75, -23, -12.4, -22.9, 3.6); rail(12.4, -23, 13.75, -22.9, 3.6);
+  for (const x of [-9, -3, 3, 9]) { box(x - 2, 0, -20.6, x + 2, 2.4, -19.8, M.dark); crate(x - 1, -18.6, 1.1); }
+  crate(-12, -17.5); crate(12, -17.8, 1.3); crate(0, -27.5, 1.1, 3.6); crate(-6, -28.5, 1.2, 3.6); crate(8, -27, 1.0, 3.6);
+  for (const x of [-10, 0, 10]) strip(x - 2, 6.9, -24, x + 2, 7, -22, M.white);
+  // ---- havenkantoor met dakterras (noordwest) ----
+  wall(-32, -20, -24, -20, 0, 3.4, 0.3, M.plaster, [[-28, 1.9, 0, 2.4], [-30.6, 1.4, 1, 2.2]]); wall(-32, -28, -24, -28, 0, 3.4, 0.3, M.plaster);
+  wall(-32, -28, -32, -20, 0, 3.4, 0.3, M.plaster, [[-24, 1.6, 1, 2.2]]); wall(-24, -28, -24, -20, 0, 3.4, 0.3, M.plaster, [[-25, 1.4, 1, 2.2]]);
+  box(-32.2, 3.4, -28.2, -23.8, 3.7, -19.8, M.dark, { floor: true }); stairs(-23.8, -27.6, -21.8, -22.2, 0, 3.7, 'z-');
+  box(-30.5, 0, -26.5, -28.5, 0.9, -25.5, M.wood); box(-26.5, 0, -24, -25.5, 1.8, -21.5, M.navy);
+  rail(-32.2, -28.3, -23.8, -28.2, 3.7); rail(-32.3, -28.2, -32.2, -19.8, 3.7);
+  // ---- containerterrein ----
+  const C = [[-26, -8, 1, M.contB], [-26, -8, 1, M.contR, 2.6], [-18, -10, 0, M.contG], [-10, 6, 0, M.contR], [-4, 6, 0, M.contB], [8, -8, 0, M.contB], [8, -8, 0, M.contG, 2.6],
+    [20, -6, 1, M.contR], [24, 4, 0, M.contY], [14, 8, 1, M.contB], [0, -4, 1, M.contG], [-24, 10, 0, M.contG], [28, -12, 0, M.contR], [-30, 2, 1, M.contB], [-16, -1, 1, M.contY], [30, 9, 1, M.contG]];
+  for (const [x, z, r, m, y] of C) container(x, z, r, m, y || 0);
+  stairs(-17.2, 4.8, -13, 7.2, 0, 2.6, 'x+'); rail(-17.2, 7.2, -13, 7.3, 0.2);
+  crate(-6, -10); crate(4, 0); crate(-12, -6, 1.1); crate(16, -1); crate(17, -1, 0.9, 1.2); crate(-8, 12); crate(10, 12, 1.3); crate(-20, 4); crate(28, -2); crate(-2, -13);
+  // portaalkraan
+  for (const [x, z] of [[18, -12], [18, 13], [26, -12], [26, 13]]) box(x - 0.45, 0, z - 0.45, x + 0.45, 14, z + 0.45, M.yellow);
+  box(17.4, 14, -12.6, 26.6, 15, -11.4, M.yellow, { col: false }); box(17.4, 14, 12.4, 26.6, 15, 13.6, M.yellow, { col: false });
+  box(21, 15, -12.6, 23, 16.2, 31, M.yellow, { col: false }); box(21.2, 11, 24, 22.8, 15, 25, M.trim, { col: false });
+  // brandstoftanks (noordoost)
+  tank(24, -24, 2.6, 6, M.panel); tank(31, -23, 2.2, 5, M.panel); box(20, 0, -19.5, 33, 0.6, -18.8, M.trim);
+  // basissen
+  for (const s of [-1, 1]) { const x0 = s < 0 ? -46 : 34, x1 = s < 0 ? -34 : 46, z0 = s < 0 ? -14 : -10;
+    box(x0, 5, z0, x1, 5.4, z0 + 6, M.dark, { col: false }); for (const x of [x0 + 0.5, x1 - 0.5]) box(x - 0.2, 0, z0 + 5.6, x + 0.2, 5, z0 + 6, M.dark);
+    crate(s * 38, z0 + 9); crate(s * 36, z0 + 18, 1.3); strip(x0, 0.01, z0 + 7, x1, 0.05, z0 + 7.3, s < 0 ? M.cyan : M.orange); }
+  // ---- vrachtschip ----
+  box(-24, -3, 20, 24, 2.0, 30, M.hull, { surf: 'metal' }); floor(-24, 20, 24, 30, 2.4, M.wood);
+  box(24, -3, 21, 26.5, 2.4, 29, M.hull, { col: false }); box(26.5, -3, 22.5, 28.5, 2.4, 27.5, M.hull, { col: false }); box(-26, -3, 21, -24, 2.4, 29, M.hull, { col: false });
+  stairs(-17, 16, -14, 20, 0, 2.4, 'z+', M.wood); stairs(14, 16, 17, 20, 0, 2.4, 'z+', M.wood);
+  rail(-17.1, 16, -17, 20, 1.2); rail(-14, 16, -13.9, 20, 1.2); rail(14, 16, 14.1, 20, 1.2); rail(16.9, 16, 17, 20, 1.2);
+  wall(-22, 21.5, -15, 21.5, 2.4, 5.4, 0.3, M.panel, [[-18.5, 1.6, 2.4, 4.6]]); wall(-22, 28.5, -15, 28.5, 2.4, 5.4, 0.3, M.panel, [[-18.5, 2, 3.4, 4.6]]);
+  wall(-22, 21.5, -22, 28.5, 2.4, 5.4, 0.3, M.panel, [[25, 2, 3.4, 4.6]]); wall(-15, 21.5, -15, 28.5, 2.4, 5.4, 0.3, M.panel, [[27.4, 1.6, 2.4, 4.6]]);
+  box(-22.2, 5.4, 21.3, -14.8, 5.7, 28.7, M.dark, { floor: true }); stairs(-14.6, 21.6, -12.6, 26.4, 2.4, 5.7, 'z+');
+  rail(-22.2, 21.2, -14.8, 21.3, 5.7); rail(-22.2, 28.7, -14.8, 28.8, 5.7); rail(-22.3, 21.3, -22.2, 28.7, 5.7);
+  box(-20, 5.7, 24, -19, 9, 25, M.trim, { col: false }); box(-21, 2.4, 23, -19.5, 3.4, 24, M.navy);
+  for (const [x, z, m, y] of [[0, 23, M.contB, 2.4], [6, 27.4, M.contR, 2.4], [16, 23, M.contY, 2.4], [16, 23, M.contG, 5.0], [-7, 27.4, M.contG, 2.4]]) container(x, z, 0, m, y);
+  crate(-10, 23, 1.2, 2.4); crate(10, 22, 1.1, 2.4); crate(21, 27, 1.3, 2.4); crate(-3, 28.5, 1, 2.4);
+  for (const x of [-20, -8, 4, 16]) strip(x - 0.15, 2.4, 29.6, x + 0.15, 2.5, 29.7, M.white);
+  W.bounds = { x0: -46, x1: 46, z0: -30, z1: 30 };
+  W.spawns = {
+    0: [[-43, -10], [-43, -4], [-43, 2], [-40, -7], [-40, -1], [-40, 5], [-37, -4]].map(([x, z]) => ({ x, z, y: 0 })),
+    1: [[43, -6], [43, 0], [43, 6], [40, -3], [40, 3], [40, 9], [37, 1]].map(([x, z]) => ({ x, z, y: 0 })),
+    mid: [[-26, -16, 0], [0, -20, 0], [-24, 13, 0], [24, 12, 0], [0, 10, 0], [-6, 24, 2.4], [10, -13, 0], [30, 2, 0], [-6, 0, 0]].map(([x, z, y]) => ({ x, z, y })),
+  };
+  W.hotspots = [[0, -20, 0], [-8, -26, 0], [8, -26, 0], [0, -27.5, 3.6], [-10, -27, 3.6], [-20, -5, 0], [0, 1, 0], [18, 2, 0], [-8, 10, 0], [8, 10, 0], [-7, 6, 2.6],
+    [-28, -24, 3.7], [-28, -24, 0], [-4, 25, 2.4], [10, 25, 2.4], [-18, 25, 5.7], [-18.5, 25, 2.4], [-26, 13, 0], [26, 13, 0], [20, -20, 0], [-30, -10, 0], [30, -6, 0]];
+  W.points = { hp: [[0, -21, 0, 5], [0, 1, 0, 5], [6, 25, 2.4, 4], [-26, 12, 0, 5], [26, 10, 0, 5]], sites: { A: [8, -21, 0], B: [12, 25, 2.4] } };
+}
+
+// ---------------- de map: Kantoor (L-vormig kantoorgebouw met binnenplaats) ----------------
+function buildKantoor(W, root, K) {
+  const { M, box, floor, wall, stairs, rail, crate, strip, perimeter, slab, tree, car, light } = K;
+  const A = [-40, -26, 12, -10], B = [-4, -10, 12, 30];
+  const R = [A, B, [-34, -10, -4, 26], [-48, 6, -34, 26], [-24, 26, -10, 34]];
+  floor(A[0], A[1], A[2], A[3], 0, M.carpet); floor(B[0], B[1], B[2], B[3], 0, M.carpet);
+  floor(-34, -10, -4, 26, 0, M.concrete); floor(-48, 6, -34, 26, 0, M.asphalt); floor(-24, 26, -10, 34, 0, M.asphalt);
+  perimeter(R, e => {
+    const bld = (e.o === 'h' && (e.line === -26 || e.line === -10)) || (e.o === 'v' && e.line === 12) || (e.o === 'h' && e.line === 30 && e.a >= -4) || (e.o === 'v' && e.line === -40 && e.b <= -10);
+    return bld ? { h: 7.6, mat: M.plaster, th: 0.6 } : { h: 3.2, mat: M.brick, th: 0.5 };
+  });
+  // gevels aan de binnenplaats (ramen + deuren, boven deuren naar het balkon)
+  wall(-34, -10, -4, -10, 0, 7.6, 0.4, M.plaster, [[-24, 2.2, 0, 2.5], [-12, 2.2, 0, 2.5], [-30, 2.4, 1, 2.4], [-18, 2.4, 1, 2.4], [-7.5, 2.4, 1, 2.4], [-28, 1.8, 3.6, 6], [-14, 1.8, 3.6, 6], [-21, 2.4, 4.6, 6.2], [-7.5, 2.4, 4.6, 6.2]]);
+  wall(-4, -10, -4, 30, 0, 7.6, 0.4, M.plaster, [[4, 2.2, 0, 2.5], [20, 2.2, 0, 2.5], [-4, 2.4, 1, 2.4], [12, 2.4, 1, 2.4], [26, 2.4, 1, 2.4], [0, 2.4, 4.6, 6.2], [10, 2.4, 4.6, 6.2], [20, 2.4, 4.6, 6.2]]);
+  // begane grond vleugel A
+  wall(-40, -20, 12, -20, 0, 3.2, 0.2, M.plaster, [[-35, 1.8, 0, 2.4], [-25, 1.8, 0, 2.4], [-15, 1.8, 0, 2.4], [-5, 1.8, 0, 2.4], [8, 1.8, 0, 2.4]]);
+  for (const x of [-30, -20, -10]) wall(x, -26, x, -20, 0, 3.2, 0.2, M.plaster);
+  wall(-40, -16, 2, -16, 0, 3.2, 0.2, M.plaster, [[-36, 1.8, 0, 2.4], [-22, 1.8, 0, 2.4], [-8, 1.8, 0, 2.4]]); wall(6, -16, 12, -16, 0, 3.2, 0.2, M.plaster, [[9, 1.8, 0, 2.4]]);
+  wall(-28, -16, -28, -10, 0, 3.2, 0.2, M.plaster); wall(-16, -16, -16, -10, 0, 3.2, 0.2, M.plaster);
+  // begane grond vleugel B
+  wall(2, -16, 2, 30, 0, 3.2, 0.2, M.plaster, [[-13, 1.8, 0, 2.4], [0, 1.8, 0, 2.4], [8, 1.8, 0, 2.4], [16, 1.8, 0, 2.4], [26, 1.8, 0, 2.4]]);
+  wall(6, -16, 6, 30, 0, 3.2, 0.2, M.plaster, [[-6, 1.8, 0, 2.4], [4, 1.8, 0, 2.4], [12, 1.8, 0, 2.4], [20, 1.8, 0, 2.4], [27, 1.8, 0, 2.4]]);
+  wall(-4, 0, 2, 0, 0, 3.2, 0.2, M.plaster); wall(-4, 12, 2, 12, 0, 3.2, 0.2, M.plaster);
+  for (const z of [-4, 8, 20]) wall(6, z, 12, z, 0, 3.2, 0.2, M.plaster);
+  // trappen
+  const sA = [-38.6, -15.4, -33.2, -13.4], sN = [-8, -25.6, -2.6, -23.6], sB = [2.2, 23.6, 4.4, 29];
+  stairs(sA[0], sA[1], sA[2], sA[3], 0, 3.6, 'x+'); stairs(sN[0], sN[1], sN[2], sN[3], 0, 3.6, 'x-'); stairs(sB[0], sB[1], sB[2], sB[3], 0, 3.6, 'z-');
+  rail(sA[0], sA[3], sA[2], sA[3] + 0.1, 3.6); rail(sN[0], sN[3], sN[2], sN[3] + 0.1, 3.6); rail(sB[2], sB[1], sB[2] + 0.1, sB[3], 3.6);
+  // verdiepingsvloer en dak
+  slab(A, 3.6, M.carpet, [sA, sN], 0.4, M.plaster); slab([B[0], B[1], B[2], B[3]], 3.6, M.carpet, [sB], 0.4, M.plaster);
+  box(-40, 7.2, -26, 12, 7.6, -10, M.dark, { surf: 'metal' }); box(-4, 7.2, -10, 12, 7.6, 30, M.dark, { surf: 'metal' });
+  // bovenverdieping: open kantoortuin (A) en vergaderkamers (B)
+  for (let x = -35; x <= 6; x += 6.5) for (const z of [-23, -13.5]) { if (x < -30 && z > -16) continue; box(x - 0.8, 3.6, z - 0.4, x + 0.8, 4.35, z + 0.4, M.wood); strip(x - 0.3, 4.35, z - 0.05, x + 0.3, 4.75, z + 0.03, M.trim); }
+  for (const x of [-31, -18, -5, 8]) box(x - 2, 3.6, -18.1, x + 2, 4.8, -17.9, M.navy);
+  wall(2, -10, 2, 30, 3.6, 7.2, 0.2, M.plaster, [[-5, 2, 3.6, 6], [6, 2, 3.6, 6], [16, 2, 3.6, 6], [26, 2, 3.6, 6]]);
+  for (const z of [2, 14]) wall(-4, z, 2, z, 3.6, 7.2, 0.2, M.plaster, [[-1, 1.8, 3.6, 6]]);
+  for (const z of [-6, 4, 14]) { box(7, 3.6, z - 0.5, 11, 4.35, z + 0.5, M.wood); } box(-3, 3.6, 7, 1, 4.35, 9, M.wood); box(-3, 3.6, 20, 1, 4.35, 22, M.wood);
+  // balkon aan de binnenplaats
+  floor(-34, -10, -6, -8, 3.6, M.floor); rail(-34, -8, -6, -7.9, 3.6); rail(-6, -10, -5.9, -8, 3.6); rail(-34.1, -10, -34, -8, 3.6);
+  // inrichting begane grond
+  for (const [x, z] of [[-35, -23], [-25, -23], [-15, -23], [-36, -12.5], [-22, -12.5], [-10, -12.5], [-1, 6], [-1, 18], [9, 2], [9, 14], [9, 25]]) { box(x - 0.8, 0, z - 0.45, x + 0.8, 0.75, z + 0.45, M.wood); }
+  box(-6, 0, -24.5, 2, 0.75, -22.5, M.wood); box(9, 0, -12, 11.5, 1.8, -11, M.navy); box(-3.5, 0, -15.5, -2, 1.9, -13, M.navy);
+  for (const x of [-34, -22, -10, 2, 8]) { strip(x - 1, 3.15, -18.4, x + 1, 3.2, -17.6, M.white); strip(x - 1, 6.75, -18.4, x + 1, 6.8, -17.6, M.white); }
+  for (const z of [-6, 6, 18, 28]) { strip(3.6, 3.15, z - 1, 4.4, 3.2, z + 1, M.white); strip(3.6, 6.75, z - 1, 4.4, 6.8, z + 1, M.white); }
+  // binnenplaats: fontein, bomen, plantenbakken, bestelbus
+  box(-22, 0, 6, -16, 0.7, 6.4, M.concrete); box(-22, 0, 11.6, -16, 0.7, 12, M.concrete); box(-22, 0, 6.4, -21.6, 0.7, 11.6, M.concrete); box(-16.4, 0, 6.4, -16, 0.7, 11.6, M.concrete);
+  box(-21.6, 0.3, 6.4, -16.4, 0.45, 11.6, M.ice, { col: false }); box(-19.4, 0, 8.6, -18.6, 2.2, 9.4, M.panel);
+  for (const [x, z] of [[-30, -4], [-30, 20], [-9, 23], [-10, -4], [-27, 9]]) tree(x, z, 1.1);
+  for (const [x, z] of [[-14, 0], [-26, 2], [-14, 18], [-24, 18]]) { box(x - 1.5, 0, z - 0.5, x + 1.5, 0.9, z + 0.5, M.concrete); box(x - 1.4, 0.9, z - 0.4, x + 1.4, 1.05, z + 0.4, M.leaf, { col: false }); }
+  box(-32, 0, 12, -29.6, 2.6, 17.5, M.panel, { surf: 'metal' }); box(-32, 2.6, 12, -29.6, 2.65, 13.5, M.trim, { col: false });
+  // parkeerplaats en poort
+  car(-42, 9.5, 1, '#9b2b26'); car(-38.5, 9.5, 1, '#2a3f66'); car(-42, 22.5, 1, '#6d6f73'); car(-38.5, 22.5, 1, '#2d5a3a'); car(-36.5, 16, 0, '#c9c2b0');
+  for (let z = 7; z <= 25; z += 3) strip(-44.2, 0.01, z, -36.2, 0.03, z + 0.12, M.white);
+  box(-21, 0, 28, -18, 2.6, 31, M.plaster); box(-21.3, 2.6, 27.7, -17.7, 2.9, 31.3, M.dark, { col: false }); box(-17.6, 0.9, 30.2, -11, 1.05, 30.4, M.red, { col: false });
+  crate(-13, 32.5); crate(-12, 28, 1.3); crate(-46, 7.5);
+  W.bounds = { x0: -48, x1: 12, z0: -26, z1: 34 };
+  W.spawns = {
+    0: [[-46.5, 12], [-46.5, 16], [-46.5, 20], [-40, 13], [-40, 19], [-44.5, 25], [-37, 25]].map(([x, z]) => ({ x, z, y: 0 })),
+    1: [[8, -23], [10.5, -22], [5, -22.5], [4, -18], [8, -18], [10.5, -18], [10.5, -24.7]].map(([x, z]) => ({ x, z, y: 0 })),
+    mid: [[-20, 0, 0], [-36, -22, 0], [9, 27, 0], [-13, 29, 0], [-30, -20, 3.6], [8, 10, 3.6], [-28, 24, 0], [-1, -13, 0], [-10, 14, 0]].map(([x, z, y]) => ({ x, z, y })),
+  };
+  W.hotspots = [[-19, 3, 0], [-28, 0, 0], [-10, 16, 0], [-28, 22, 0], [-35, -18, 0], [-20, -18, 0], [0, -18, 0], [-20, -23, 0], [-34, -13, 0], [4, 0, 0], [4, 16, 0], [9, 10, 0], [-1, 6, 0], [-1, 22, 0], [9, -8, 0],
+    [-30, -18, 3.6], [-10, -18, 3.6], [6, -22, 3.6], [8, 0, 3.6], [-1, 10, 3.6], [8, 22, 3.6], [-20, -9, 3.6], [-41, 16, 0], [-17, 30, 0]];
+  W.points = { hp: [[-19, 4, 0, 5], [4, 6, 0, 4], [-12, -18, 3.6, 5], [-41, 16, 0, 5], [-17, 30, 0, 4], [-22, -13, 0, 4]], sites: { A: [-4, -18, 3.6], B: [9, 14, 0] } };
+}
+
+// ---------------- de map: Sneeuwbasis (bevroren rivier, bunker, uitkijktoren en een heuvel) ----------------
+function buildSneeuw(W, root, K) {
+  const { M, box, floor, wall, stairs, rail, crate, container, strip, perimeter, subtract, tank, pine } = K;
+  const R = [[-46, -18, -20, 18], [-20, -30, 20, 30], [20, -22, 46, 16]];
+  perimeter(R, () => ({ h: 9, y0: -3, mat: M.concrete }));
+  floor(-46, -18, -20, 18, 0, M.snow, { th: 1 });
+  const rW = [-9, 12, -5, 15], rE = [5, -16, 9, -13];
+  for (const q of subtract([-20, -30, -5, 30], [rW])) floor(q[0], q[1], q[2], q[3], 0, M.snow, { th: 3 });
+  for (const q of subtract([5, -30, 20, 30], [rE])) floor(q[0], q[1], q[2], q[3], 0, M.snow, { th: 3 });
+  floor(-5, -30, 5, 30, -2.4, M.ice, { th: 0.6 });
+  stairs(rW[0], rW[1], rW[2], rW[3], -2.4, 0, 'x-', M.snow); stairs(rE[0], rE[1], rE[2], rE[3], -2.4, 0, 'x+', M.snow);
+  floor(-5, -2, 5, 2, 0, M.wood); rail(-5, -2.1, 5, -2, 0); rail(-5, 2, 5, 2.1, 0);
+  for (const x of [-4, 4]) box(x - 0.3, -2.4, -2, x + 0.3, -0.4, 2, M.dark);
+  // oosten: lage strook en de heuvel met de radarpost
+  floor(20, -22, 26, 16, 0, M.snow, { th: 1 }); floor(26, -22, 46, 16, 2.4, M.snow, { th: 3.4 });
+  for (const [z0, z1] of [[-18, -14], [-2, 2], [9, 13]]) stairs(20.4, z0, 26, z1, 0, 2.4, 'x+', M.snow);
+  // bunker (noord) met dak
+  wall(-18, -20, -8, -20, 0, 3.4, 0.4, M.concrete, [[-10.5, 1.8, 0, 2.4], [-15, 1.6, 1.2, 2]]); wall(-18, -28, -8, -28, 0, 3.4, 0.4, M.concrete);
+  wall(-18, -28, -18, -20, 0, 3.4, 0.4, M.concrete, [[-24, 1.8, 0, 2.4]]); wall(-8, -28, -8, -20, 0, 3.4, 0.4, M.concrete, [[-24, 1.4, 1.2, 2]]);
+  box(-18.3, 3.4, -28.3, -7.7, 3.8, -19.7, M.dark, { floor: true }); box(-18.3, 3.8, -28.3, -7.7, 3.9, -19.7, M.snow, { col: false });
+  stairs(-7.7, -28, -5.7, -22, 0, 3.8, 'z-'); rail(-18.3, -28.4, -7.7, -28.3, 3.8);
+  box(-16, 0, -27, -13, 1.6, -26, M.navy); box(-11, 0, -24, -9, 0.9, -22, M.dark); crate(-16.5, -21.5);
+  // barak (zuid)
+  wall(8, 20, 18, 20, 0, 3.2, 0.3, M.wood, [[13, 1.8, 0, 2.4], [10, 1.4, 1.1, 2.1], [16, 1.4, 1.1, 2.1]]); wall(8, 28, 18, 28, 0, 3.2, 0.3, M.wood, [[13, 1.6, 1.1, 2.1]]);
+  wall(8, 20, 8, 28, 0, 3.2, 0.3, M.wood, [[24, 1.8, 0, 2.4]]); wall(18, 20, 18, 28, 0, 3.2, 0.3, M.wood, [[24, 1.4, 1.1, 2.1]]);
+  box(7.7, 3.2, 19.7, 18.3, 3.5, 28.3, M.dark); box(7.6, 3.5, 19.6, 18.4, 3.75, 28.4, M.snow, { col: false });
+  for (const x of [10, 16]) for (const z of [22.3, 25.7]) box(x - 1, 0, z - 0.45, x + 1, 0.6, z + 0.45, M.navy); box(12.5, 0, 26.5, 13.5, 1.8, 27.6, M.dark);
+  // uitkijktoren (west van de rivier)
+  box(-18, 4.4, 6, -14, 4.8, 10, M.wood, { floor: true }); for (const [x, z] of [[-17.8, 6.2], [-14.2, 6.2], [-17.8, 9.8], [-14.2, 9.8]]) box(x - 0.15, 0, z - 0.15, x + 0.15, 4.4, z + 0.15, M.wood);
+  stairs(-14, 7, -6.8, 8.6, 0, 4.8, 'x-', M.wood); rail(-18, 5.9, -14, 6, 4.8); rail(-18, 10, -14, 10.1, 4.8); rail(-18.1, 6, -18, 10, 4.8); rail(-14, 6, -13.9, 7, 4.8); rail(-14, 8.6, -13.9, 10, 4.8);
+  box(-18.3, 7.2, 5.7, -13.7, 7.4, 10.3, M.wood, { col: false }); for (const [x, z] of [[-18, 6], [-14, 6], [-18, 10], [-14, 10]]) box(x - 0.06, 4.8, z - 0.06, x + 0.06, 7.2, z + 0.06, M.wood, { col: false });
+  // hangar (basis west)
+  wall(-46, -9, -36, -9, 0, 6, 0.5, M.navy); wall(-46, 9, -36, 9, 0, 6, 0.5, M.navy); box(-46, 6, -9.3, -35.7, 6.4, 9.3, M.dark); box(-46, 6.4, -9.3, -35.7, 6.5, 9.3, M.snow, { col: false });
+  for (const z of [-9, 9]) box(-36.3, 0, z - 0.3, -35.7, 6, z + 0.3, M.dark); strip(-36.1, 5.6, -9, -36, 5.8, 9, M.cyan);
+  box(-45, 0, -6, -42, 1.6, -3, M.yellow); box(-44.6, 1.6, -5.6, -43, 2.4, -3.4, M.glass); crate(-38, -7.5); crate(-38, 7.5, 1.1); crate(-44, 6, 1.3);
+  // radarpost op de heuvel (basis oost)
+  wall(36, -8, 44, -8, 2.4, 5.6, 0.3, M.navy, [[40, 1.8, 2.4, 4.8]]); wall(36, 2, 44, 2, 2.4, 5.6, 0.3, M.navy, [[38, 1.6, 3.4, 4.6]]);
+  wall(36, -8, 36, 2, 2.4, 5.6, 0.3, M.navy, [[-3, 2.2, 2.4, 4.8]]); wall(44, -8, 44, 2, 2.4, 5.6, 0.3, M.navy);
+  box(35.8, 5.6, -8.2, 44.2, 5.9, 2.2, M.dark); box(35.7, 5.9, -8.3, 44.3, 6, 2.3, M.snow, { col: false });
+  { const g = new THREE.Group(); const d = new THREE.Mesh(new THREE.SphereGeometry(2, 18, 9, 0, Math.PI * 2, 0, 0.9), M.panel); d.rotation.x = -1; d.position.set(0, 2.2, 0); g.add(d);
+    const p = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.25, 2, 8), M.trim); p.position.y = 1; g.add(p); g.position.set(40, 5.9, -3); root.add(g); bakeStatic(g, root, true); }
+  box(38, 2.4, -6.5, 42, 3.3, -5.5, M.dark); crate(42.5, 0.5, 1.1, 2.4);
+  tank(30, -16, 2, 4, M.panel, 2.4); tank(34.5, -18.5, 1.6, 3.6, M.panel, 2.4); container(40, 10, 0, M.contR, 2.4); container(31, 12.5, 1, M.contB, 2.4);
+  // sneeuwrotsen en dennen
+  const rock = (x, z, w, d, h, y = 0) => box(x - w / 2, y, z - d / 2, x + w / 2, y + h, z + d / 2, M.snow, { surf: 'dust' });
+  for (const r of [[-28, -12, 3, 2, 1.4], [-27, 12, 2.4, 3, 1.2], [-12, -6, 2, 2, 1.1], [-12, 18, 3, 2, 1.5], [12, -6, 2, 3, 1.3], [12, 8, 2.6, 2, 1.2], [14, -22, 3, 2, 1.6],
+    [0, -14, 2, 1.5, 1.0, -2.4], [1, 16, 1.5, 2, 1.0, -2.4], [-1.5, 8, 1.2, 1.2, 0.9, -2.4], [23, -7, 2, 2, 1.2], [23, 6, 1.8, 2.2, 1.3], [-34, -14, 2, 2, 1.4], [-32, 4, 2.2, 1.6, 1.2],
+    [-24, -4, 1.6, 2.4, 1.3], [16, 2, 2, 1.6, 1.1], [-14, -14, 2.2, 1.6, 1.2], [30, -4, 2, 2, 1.2, 2.4], [-2, 26, 2, 1.5, 1.1, -2.4], [16, -12, 1.8, 1.8, 1.2]]) rock(...r);
+  for (const [x, z, y] of [[-40, 14, 0], [-30, -16, 0], [-12, 27, 0], [16, -27, 0], [5.5, 27.5, 0], [44, 14, 2.4], [-44, -15, 0], [-24, 16, 0], [18, 14, 0], [44, -19, 2.4]]) pine(x, z, 1.1, y);
+  W.bounds = { x0: -46, x1: 46, z0: -30, z1: 30 };
+  W.spawns = {
+    0: [[-43, -6], [-43, 0], [-43, 5], [-40, -4], [-40, 2], [-38, -1], [-38, 4]].map(([x, z]) => ({ x, z, y: 0 })),
+    1: [[30, 4], [32, 9], [38, 6], [42, 6], [44, 4], [40, -3], [34, -11]].map(([x, z]) => ({ x, z, y: 2.4 })),
+    mid: [[-28, 0, 0], [-14, -24, 0], [13, 24, 0], [0, -20, -2.4], [0, 20, -2.4], [-12, 12, 0], [12, -10, 0], [23, -12, 0], [-30, 14, 0]].map(([x, z, y]) => ({ x, z, y })),
+  };
+  W.hotspots = [[-28, 0, 0], [-24, -14, 0], [-24, 13, 0], [-13, -24, 0], [-13, -24, 3.8], [-16, 8, 4.8], [-12, 0, 0], [0, -20, -2.4], [0, 20, -2.4], [0, 0, 0], [0, -8, -2.4], [12, -10, 0], [12, 12, 0],
+    [13, 24, 0], [15, -20, 0], [23, -8, 0], [23, 6, 0], [30, -10, 2.4], [32, 4, 2.4], [40, -3, 2.4], [-14, -29, 0]];
+  W.points = { hp: [[0, 0, 0, 5], [-13, -24, 0, 4], [13, 24, 0, 4], [0, -18, -2.4, 4.5], [23, 0, 0, 5]], sites: { A: [13, 24, 0], B: [30, -11, 2.4] } };
+}
+
+// ---------------- lijst met maps ----------------
+export const MAPS = {
+  nexus: { name: 'Nexus', desc: 'Sci-fi basis: reactorhal, tunnel, lab en radarterrein', build: buildNexus,
+    theme: { sky: ['#1b1f3d', '#7a4a6a', '#e89a6a'], night: 1, sun: [-30, 26, -38], sunCol: '#ffc89a', sunI: 2.4, hemi: ['#b9c8f0', '#4a342c', 0.85], fog: ['#8a5a5e', 45, 190], ground: 'dust', gy: -0.45, deco: 'hills', decoCol: '#6a3f35', env: 0.45 } },
+  haven: { name: 'Haven', desc: 'Containerhaven met loods, kantoor en een vrachtschip', build: buildHaven,
+    theme: { sky: ['#2f5f9a', '#86b2d8', '#e9e1d2'], night: 0, sun: [30, 42, -25], sunCol: '#fff1dc', sunI: 2.8, hemi: ['#cfe3ff', '#5a6066', 1.0], fog: ['#b8c9d8', 60, 230], ground: 'water', gy: -1.2, deco: 'city', decoCol: '#56616d', env: 0.5 } },
+  kantoor: { name: 'Kantoor', desc: 'L-vormig kantoor met 2 verdiepingen, balkon en binnenplaats', build: buildKantoor,
+    theme: { sky: ['#3e4f66', '#8794a8', '#d6cfc4'], night: 0, sun: [-22, 46, 28], sunCol: '#ffe9cc', sunI: 2.3, hemi: ['#d0dcef', '#55504a', 1.05], fog: ['#a7adb5', 55, 210], ground: 'asphalt', gy: -0.45, deco: 'city', decoCol: '#6b7380', env: 0.55 } },
+  sneeuw: { name: 'Sneeuwbasis', desc: 'Bevroren rivier, bunker, uitkijktoren en een heuvel', build: buildSneeuw,
+    theme: { sky: ['#5f7fa8', '#b3c6dc', '#eef3f8'], night: 0, sun: [35, 30, -30], sunCol: '#fff6ea', sunI: 2.2, hemi: ['#e3eeff', '#8a95a3', 1.1], fog: ['#dbe5ef', 38, 170], ground: 'snow', gy: -3.2, deco: 'hills', decoCol: '#e6edf4', env: 0.6 } },
+};
+export function buildMap(key, root) {
+  const def = MAPS[key] || MAPS.nexus, W = new World(), K = mapKit(W, root);
+  def.build(W, root, K); W.finalize(root);
+  W.mapKey = MAPS[key] ? key : 'nexus'; W.name = def.name; W.theme = def.theme;
+  const b = W.bounds, cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2;
+  for (const t of [0, 1, 'mid']) for (const s of W.spawns[t]) { s.y = s.y || 0; s.yaw = Math.atan2(-(cx - s.x), -(cz - s.z)); }
+  W.hotspots = W.hotspots.map(([x, z, y]) => new V3(x, y, z));
+  const avg = l => l.reduce((a, s) => a.add(new V3(s.x, s.y, s.z)), new V3()).divideScalar(l.length);
+  W.base = [avg(W.spawns[0]), avg(W.spawns[1])];
+  // 0 = bij basis team 0, 1 = bij basis team 1
+  const ax = W.base[1].clone().sub(W.base[0]).setY(0), L2 = ax.lengthSq();
+  W.prog = p => clamp(((p.x - W.base[0].x) * ax.x + (p.z - W.base[0].z) * ax.z) / L2, -0.2, 1.2);
   buildNav(W);
   return W;
 }
@@ -419,25 +725,31 @@ export function bakeStatic(group, scene, shadow) {
   if (group.parent) group.parent.remove(group);
   for (const [mat, list] of by) { const m = new THREE.Mesh(mergeGeometries(list), mat); m.castShadow = shadow; m.receiveShadow = true; m.matrixAutoUpdate = false; scene.add(m); list.forEach(g => g.dispose()); }
 }
-export function buildSky(scene) {
+export function buildSky(root, T) {
+  const sd = new V3(...T.sun).normalize();
   const skyM = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false,
-    uniforms: { top: { value: new THREE.Color('#1b1f3d') }, mid: { value: new THREE.Color('#7a4a6a') }, hor: { value: new THREE.Color('#e89a6a') }, sun: { value: new V3(-0.6, 0.18, -0.78).normalize() } },
+    uniforms: { top: { value: new THREE.Color(T.sky[0]) }, mid: { value: new THREE.Color(T.sky[1]) }, hor: { value: new THREE.Color(T.sky[2]) }, sun: { value: sd }, night: { value: T.night }, sunC: { value: new THREE.Color(T.sunCol) } },
     vertexShader: 'varying vec3 vP;void main(){vP=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-    fragmentShader: `uniform vec3 top,mid,hor,sun;varying vec3 vP;
+    fragmentShader: `uniform vec3 top,mid,hor,sun,sunC;uniform float night;varying vec3 vP;
       float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
       void main(){vec3 d=normalize(vP-cameraPosition);float y=d.y;
-      vec3 c=y>0.?mix(mix(hor,mid,smoothstep(0.,.18,y)),top,smoothstep(.15,.7,y)):mix(hor,vec3(.25,.15,.12),min(1.,-y*4.));
-      float s=max(0.,dot(d,sun));c+=vec3(1.,.7,.45)*pow(s,350.)*3.+vec3(1.,.55,.35)*pow(s,8.)*.45;
-      vec2 g=floor(d.xz/(abs(d.y)+.2)*220.);float st=step(.997,h(g))*smoothstep(.2,.6,y);c+=st*.8;
-      vec3 m=normalize(vec3(.5,.42,.75));float md=dot(d,m);c=mix(c,vec3(.85,.82,.9),smoothstep(.9988,.999,md)*.95);
-      vec3 m2=normalize(vec3(.75,.3,.55));c=mix(c,vec3(.95,.7,.55),smoothstep(.99965,.9997,dot(d,m2)));
+      vec3 c=y>0.?mix(mix(hor,mid,smoothstep(0.,.18,y)),top,smoothstep(.15,.7,y)):mix(hor,hor*.45,min(1.,-y*4.));
+      float s=max(0.,dot(d,sun));c+=sunC*pow(s,350.)*3.+sunC*vec3(1.,.8,.6)*pow(s,8.)*.4;
+      vec2 g=floor(d.xz/(abs(d.y)+.2)*220.);float st=step(.997,h(g))*smoothstep(.2,.6,y);c+=st*.8*night;
+      vec3 m=normalize(vec3(.5,.42,.75));float md=dot(d,m);c=mix(c,vec3(.85,.82,.9),smoothstep(.9988,.999,md)*.95*night);
+      vec3 m2=normalize(vec3(.75,.3,.55));c=mix(c,vec3(.95,.7,.55),smoothstep(.99965,.9997,dot(d,m2))*night);
+      float cl=(1.-night)*smoothstep(.02,.25,y)*smoothstep(.55,.75,h(floor(d.xz/(y+.3)*6.))*.6+h(floor(d.xz/(y+.3)*3.))*.4)*.35;c=mix(c,vec3(1.),cl);
       gl_FragColor=vec4(c,1.);}` });
-  const sky = new THREE.Mesh(new THREE.SphereGeometry(400, 32, 16), skyM); sky.renderOrder = -1; scene.add(sky);
-  // bergen in de verte
-  const mm = new THREE.MeshStandardMaterial({ color: '#6a3f35', roughness: 1, flatShading: true });
-  const mg = new THREE.Group(); for (let i = 0; i < 36; i++) { const a = i / 36 * Math.PI * 2, r = rand(90, 140), h = rand(10, 34); const m = new THREE.Mesh(new THREE.ConeGeometry(rand(16, 30), h, 6), mm); m.position.set(Math.cos(a) * r, h / 2 - 3, Math.sin(a) * r); m.rotation.y = rand(0, 3); mg.add(m); }
-  bakeStatic(mg, scene, false);
-  const gnd = new THREE.Mesh(new THREE.PlaneGeometry(600, 600), new THREE.MeshStandardMaterial({ map: (() => { const t = TEX.dust.clone(); t.needsUpdate = true; t.repeat.set(150, 150); return t; })(), roughness: 1 }));
-  gnd.rotation.x = -Math.PI / 2; gnd.position.y = -0.45; scene.add(gnd);
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(400, 32, 16), skyM); sky.renderOrder = -1; root.add(sky);
+  const dm = new THREE.MeshStandardMaterial({ color: T.decoCol, roughness: 1, flatShading: true });
+  const mg = new THREE.Group();
+  if (T.deco === 'city') { for (let i = 0; i < 70; i++) { const a = i / 70 * Math.PI * 2 + rand(-0.03, 0.03), r = rand(110, 170), h = rand(12, 60), w = rand(8, 20); const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, w * rand(0.6, 1.2)), dm); m.position.set(Math.cos(a) * r, h / 2 - 2, Math.sin(a) * r); m.rotation.y = -a; mg.add(m); } }
+  else for (let i = 0; i < 36; i++) { const a = i / 36 * Math.PI * 2, r = rand(95, 150), h = rand(10, 40); const m = new THREE.Mesh(new THREE.ConeGeometry(rand(16, 32), h, 6), dm); m.position.set(Math.cos(a) * r, h / 2 - 3, Math.sin(a) * r); m.rotation.y = rand(0, 3); mg.add(m); }
+  bakeStatic(mg, root, false);
+  materials();
+  let gm;
+  if (T.ground === 'water') gm = new THREE.MeshStandardMaterial({ color: '#1d4a5e', roughness: 0.15, metalness: 0.35 });
+  else { const t = (TEX[T.ground] || TEX.dust).clone(); t.needsUpdate = true; t.repeat.set(150, 150); gm = new THREE.MeshStandardMaterial({ map: t, roughness: 1 }); }
+  const gnd = new THREE.Mesh(new THREE.PlaneGeometry(600, 600), gm); gnd.rotation.x = -Math.PI / 2; gnd.position.y = T.gy; gnd.receiveShadow = true; root.add(gnd);
   return sky;
 }

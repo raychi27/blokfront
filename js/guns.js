@@ -103,13 +103,13 @@ export function buildGun(key, lowDetail = false) {
     B.box(0.05, 0.052, 0.15, M.poly, 0, 0.012, -0.27, 0, 0, 0, null, 0.02);
     B.tube(0.008, 0.08, M.metal, 0, 0.03, -0.38); for (let i = 0; i < 3; i++) B.box(0.008, 0.008, 0.02, M.metal, Math.cos(i * 2.1) * 0.012, 0.03 + Math.sin(i * 2.1) * 0.012, -0.41);
     const ring = new THREE.TorusGeometry(0.014, 0.003, 6, 14); B.add(ring, M.metal, 0, 0.098, -0.33); B.box(0.006, 0.02, 0.006, M.metal, 0, 0.09, -0.33); B.box(0.012, 0.025, 0.012, M.metal, 0, 0.078, -0.33);
-    B.add(cyl(0.012, 0.012, 0.018, 12), M.metal, 0, 0.094, 0.07, 0, 0, Math.PI / 2); B.box(0.02, 0.02, 0.02, M.metal, 0, 0.078, 0.07);
+    B.add(new THREE.TorusGeometry(0.0085, 0.003, 6, 16), M.metal, 0, 0.1, 0.07); B.box(0.006, 0.012, 0.008, M.metal, 0, 0.087, 0.07); B.box(0.022, 0.012, 0.022, M.metal, 0, 0.078, 0.07); // achterkorrel als ring
     B.box(0.03, 0.1, 0.045, M.poly, 0, -0.06, 0.07, -0.3); B.box(0.04, 0.045, 0.12, M.poly, 0, -0.012, 0.04);
-    B.tube(0.005, 0.2, M.metal, 0.018, 0.04, 0.2); B.tube(0.005, 0.2, M.metal, -0.018, 0.04, 0.2); B.box(0.05, 0.085, 0.018, M.poly, 0, 0.015, 0.3, 0, 0, 0, null, 0.006);
+    B.tube(0.005, 0.2, M.metal, 0.018, 0.022, 0.2); B.tube(0.005, 0.2, M.metal, -0.018, 0.022, 0.2); B.box(0.05, 0.085, 0.018, M.poly, 0, -0.005, 0.3, 0, 0, 0, null, 0.006);
     B.box(0.008, 0.008, 0.05, M.metal, -0.028, 0.068, -0.22);
     B.box(0.022, 0.07, 0.05, M.metal, 0, -0.035, 0, 0.2, 0, 0, mag); B.box(0.022, 0.07, 0.05, M.metal, 0, -0.1, -0.02, 0.38, 0, 0, mag);
     mag.position.set(0, -0.0, -0.12);
-    u.sightY = 0.103; u.support = [0, -0.01, -0.21]; u.muzzle = [0, 0.03, -0.43]; u.charge = [-0.03, 0.068, -0.22]; u.eject = [0.03, 0.045, -0.06];
+    u.sightY = 0.1; u.support = [0, -0.01, -0.21]; u.muzzle = [0, 0.03, -0.43]; u.charge = [-0.03, 0.068, -0.22]; u.eject = [0.03, 0.045, -0.06];
   } else if (key === 'pistol') {
     const slide = new THREE.Group(); g.add(slide); u.slide = slide;
     B.box(0.028, 0.032, 0.19, M.metal, 0, 0.0, 0, 0, 0, 0, slide, 0.006);

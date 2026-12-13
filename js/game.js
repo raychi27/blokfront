@@ -1,9 +1,10 @@
 // Hoofdprogramma: renderer, wedstrijd (Team Deathmatch 4 tegen 4), HUD, menu's met controller-navigatie.
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { G, $, V3, loadSave, save, rand, pick, clamp, lerp } from './util.js';
+import { G, $, V3, loadSave, save, rand, pick, clamp, lerp, SHIELD, PAD_NAMES, PAD_ACTIONS, PAD_PRESETS } from './util.js';
 import { audioInit, setVolume, sfx } from './audio.js';
-import { buildNexus, buildSky } from './world.js';
+import { buildMap, buildSky, MAPS } from './world.js';
+import { MODES, initModes, clearMarks, updateMarks } from './modes.js';
 import { loadCharacters, TEAMS } from './models.js';
 import { initFx, updateFx, clearFx } from './fx.js';
 import { I, initInput, pollInput, lock, unlock, isTouch } from './input.js';
@@ -11,11 +12,12 @@ import { Player } from './player.js';
 import { Bot, BOT_NAMES } from './bots.js';
 import { WEAPONS, PRIMARIES, SECONDARIES } from './guns.js';
 import { STYLES } from './bots.js';
-import { CHARS, TACS, LETHS, STREAKS, makeKit, resetKit, updateKit, onKillCredit, initAbilities, updateAbilities, clearAbilities, itemName, ultActive, mods } from './abilities.js';
+import { CHARS, TACS, LETHS, STREAKS, makeKit, resetKit, updateKit, onKillCredit, initAbilities, updateAbilities, clearAbilities, itemName, ultActive, mods, hookWorld } from './abilities.js';
 
 G.settings = loadSave();
 const canvas = $('c');
-let renderer, scene, cam, sun, env, W, player, clock = new THREE.Timer();
+let renderer, scene, cam, sun, hemi, env, W, player, mapRoot = null, clock = new THREE.Timer();
+G.input = I;
 const GFX = { laag: { pr: 1, shadow: 0 }, normaal: { pr: 1.5, shadow: 2048 }, hoog: { pr: 2, shadow: 4096 } };
 
 function setLoad(p, txt) { $('lbar').style.width = Math.round(p * 100) + '%'; if (txt) { $('ltxt').textContent = txt; $('ltxt').dataset.step = txt; } }
@@ -31,12 +33,12 @@ async function boot() {
   cam = G.cam = new THREE.PerspectiveCamera(G.settings.fov, 1, 0.04, 700); cam.rotation.order = 'YXZ'; scene.add(cam);
   env = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
   scene.environment = env; scene.environmentIntensity = 0.45;
-  scene.add(new THREE.HemisphereLight('#b9c8f0', '#4a342c', 0.85));
+  hemi = new THREE.HemisphereLight('#b9c8f0', '#4a342c', 0.85); scene.add(hemi);
   sun = new THREE.DirectionalLight('#ffc89a', 2.4); sun.position.set(-30, 26, -38); sun.target.position.set(0, 0, 0); scene.add(sun, sun.target);
   const sc = sun.shadow.camera; sc.left = -36; sc.right = 36; sc.top = 30; sc.bottom = -30; sc.near = 1; sc.far = 120; sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
   applyGfx(); resize(); window.addEventListener('resize', resize);
   setLoad(0.08, 'Wereld bouwen…'); await frameWait();
-  W = G.world = buildNexus(scene); buildSky(scene); initFx(scene); initAbilities(scene);
+  initFx(scene); initAbilities(scene); loadMap(G.settings.map);
   setLoad(0.2, 'Soldaten laden…');
   await loadCharacters('assets/soldier.json', p => setLoad(0.2 + p * 0.6));
   setLoad(0.85, 'Wapens bouwen…'); await frameWait();
@@ -47,11 +49,11 @@ async function boot() {
   const names = BOT_NAMES.slice().sort(() => Math.random() - 0.5), styles = Object.keys(STYLES).sort(() => Math.random() - 0.5);
   for (let i = 0; i < 7; i++) { const b = new Bot(i < 3 ? 0 : 1, names[i], styles[i]); G.bots.push(b); }
   G.actors = [player, ...G.bots];
-  buildMinimap();
   setLoad(1, 'Klaar'); await frameWait();
   // shaders voorverwarmen zodat het eerste gevecht niet hapert
   for (const b of G.bots) { b.spawn({ ...pick(W.spawns.mid), y: 0, yaw: 0 }); b.S.root.position.set(rand(-5, 5), 0, rand(-5, 5)); }
   renderer.compile(scene, cam); for (const b of G.bots) { b.alive = false; b.S.root.visible = false; }
+  initModes({ get player() { return player; }, banner, popup, addFeedText, endMatch: (t, w) => endMatch(t, w), resetRound });
   initInput(canvas, menuNav);
   G.onPad = on => { updatePadBadge(); document.body.classList.toggle('pad', on && I.mode === 'pad'); };
   updatePadBadge();
@@ -60,6 +62,22 @@ async function boot() {
   requestAnimationFrame(frame);
 }
 const frameWait = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+// map (her)bouwen: oude map opruimen, nieuwe bouwen, licht/lucht/mist instellen
+function loadMap(key) {
+  if (!MAPS[key]) key = 'nexus';
+  if (W && W.mapKey === key) return;
+  if (mapRoot) { scene.remove(mapRoot); mapRoot.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
+  mapRoot = new THREE.Group(); scene.add(mapRoot);
+  W = G.world = buildMap(key, mapRoot); buildSky(mapRoot, W.theme); hookWorld(W);
+  const T = W.theme; scene.fog.color.set(T.fog[0]); scene.fog.near = T.fog[1]; scene.fog.far = T.fog[2];
+  sun.color.set(T.sunCol); sun.intensity = T.sunI; hemi.color.set(T.hemi[0]); hemi.groundColor.set(T.hemi[1]); hemi.intensity = T.hemi[2]; scene.environmentIntensity = T.env;
+  const b = W.bounds, cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2, half = Math.max(b.x1 - b.x0, b.z1 - b.z0) * 0.62;
+  sun.target.position.set(cx, 0, cz); sun.position.set(cx + T.sun[0], T.sun[1] * 1.2, cz + T.sun[2]).sub(sun.target.position).normalize().multiplyScalar(70).add(sun.target.position);
+  const sc = sun.shadow.camera; sc.left = -half; sc.right = half; sc.top = half; sc.bottom = -half; sc.near = 1; sc.far = 170; sc.updateProjectionMatrix();
+  if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
+  buildMinimap();
+  if (player) for (const b2 of G.bots) { b2.alive = false; b2.S.root.visible = false; }
+}
 // automatische resolutie: zakt als de beeldjes te traag komen, stijgt weer als er ruimte is
 const AQ = { scale: 1, acc: 0, n: 0, slow: 0, maxPr: 1 };
 function basePr() { const g = GFX[G.settings.gfx] || GFX.normaal; return Math.min(window.devicePixelRatio || 1, isTouch ? Math.min(g.pr, 1.25) : g.pr); }
@@ -88,7 +106,8 @@ function resize() {
 
 // ---------------- wedstrijd ----------------
 function pickSpawn(actor, first) {
-  const team = actor.team, list = first ? W.spawns[team] : [...W.spawns[team], ...W.spawns.mid];
+  const team = actor.team, def = G.match && G.match.def, side = def && def.spawnTeam ? def.spawnTeam(team) : team;
+  const list = first ? W.spawns[side] : [...W.spawns[side], ...W.spawns.mid];
   let best = null, bs = -1e9;
   for (const s of list) {
     if (first && s.used) continue;
@@ -100,62 +119,81 @@ function pickSpawn(actor, first) {
       else if (d < 20) ally += 1;
     }
     if (occupied) continue;
-    const sc = Math.min(dmin, 40) + ally * 1.5 + rand(0, 5) + (W.spawns[team].includes(s) ? 3 : 0);
+    const sc = Math.min(dmin, 40) + ally * 1.5 + rand(0, 5) + (W.spawns[side].includes(s) ? 3 : 0);
     if (sc > bs) { bs = sc; best = s; }
   }
-  best = best || pick(W.spawns[team]); if (first) best.used = true;
+  best = best || pick(W.spawns[side]); if (first) best.used = true;
   // naar het midden kijken
-  const yaw = W.spawns[team].includes(best) ? best.yaw : Math.atan2(best.x, best.z);
+  const yaw = best.yaw;
   return { x: best.x + rand(-0.3, 0.3), y: best.y, z: best.z + rand(-0.3, 0.3), yaw };
 }
 function startMatch() {
   audioInit(); setVolume();
-  G.match = { mode: 'tdm', score: [0, 0], limit: 40, time: 8 * 60, over: false };
-  clearFx(); clearAbilities(); $('feed').innerHTML = '';
+  const S = G.settings, mk = MODES[S.mode] ? S.mode : 'tdm';
+  loadMap(S.map);
+  clearFx(); clearAbilities(); clearMarks(); $('feed').innerHTML = '';
   G.actors = [player, ...G.bots];
-  makeKit(player, G.settings.char, G.settings.tac, G.settings.leth);
-  for (const s of [...W.spawns[0], ...W.spawns[1]]) s.used = false;
-  for (const a of G.actors) { a.kills = a.deaths = a.score = 0; a.alive = false; a.respawnAt = 0; }
-  player.setLoadout(G.settings.primary, G.settings.secondary); player.revive();
-  for (const b of G.bots) { b.setWeapon(pick(b.st.w)); b.spawn(pickSpawn(b, true)); resetKit(b, true); b.kit.streaks.length = 0; b.think = rand(0.2, 1.2); }
-  player.spawn(pickSpawn(player, true)); resetKit(player, true);
+  const def = MODES[mk];
+  G.match = { mode: mk, def, score: [0, 0], limit: 40, time: 8 * 60, over: false };
+  makeKit(player, S.char, S.tac, S.leth);
+  for (const a of G.actors) { a.kills = a.deaths = a.score = 0; a.alive = false; a.respawnAt = 0; a.objRoll = undefined; a.objOff = null; }
+  def.setup(G.match);
+  spawnAll(true);
   G.time = 0; G.state = 'play'; showPanel(null); document.body.classList.add('playing');
-  sfx('spawn'); lock(canvas); banner('TEAM DEATHMATCH', `Eerste team met ${G.match.limit} kills wint`);
+  sfx('spawn'); lock(canvas); banner(def.name.toUpperCase(), `${W.name} · ${def.sub(G.match)}`);
 }
+// iedereen (opnieuw) neerzetten: begin van de wedstrijd of een nieuwe S&D-ronde
+function spawnAll(first) {
+  for (const t of [0, 1]) for (const s of W.spawns[t]) s.used = false;
+  const def = G.match.def;
+  for (const b of G.bots) { b.setWeapon(def.weapon ? def.weapon(b) : pick(b.st.w)); b.spawn(pickSpawn(b, true)); resetKit(b, first); if (first) b.kit.streaks.length = 0; b.think = rand(0.2, 1.2); b.mem.clear(); b.target = null; b.respawnAt = 0; }
+  playerLoadout(); player.revive(); player.spawn(pickSpawn(player, true)); resetKit(player, first); player.respawnAt = 0; player.noReload = false;
+  $('death').classList.remove('show');
+}
+function playerLoadout() { const def = G.match.def; if (def.weapon) player.setLoadout(def.weapon(player)); else player.setLoadout(G.settings.primary, G.settings.secondary); }
+function resetRound() { clearFx(); clearAbilities(); for (const a of G.actors) { a.objRoll = Math.random(); a.objOff = null; } spawnAll(false); sfx('spawn'); }
 G.onKill = (killer, victim, wkey, head) => {
   if (G.state === 'end') return;
   if (killer && killer.isDrone) { killer = killer.owner; wkey = 'drone'; }
   if (victim.isDrone) { victim.alive = false; victim.die && victim.die(); const i = G.actors.indexOf(victim); if (i >= 0) G.actors.splice(i, 1);
     if (killer && killer !== victim.owner) { killer.score += 50; if (killer === player) popup('+50 DRONE NEERGEHAALD'); } addFeedText(`${victim.owner.name}'s drone neergeschoten`); return; }
+  const def = G.match.def;
   victim.deaths++; victim.alive = false; victim.respawnAt = G.time + (victim.isPlayer ? 3.4 : 3.8);
   if (victim.die) victim.die(killer);
   if (killer && killer !== victim) {
     killer.kills++; killer.streak = (killer.streak || 0) + 1; killer.score += 100 + (head ? 25 : 0);
-    G.match.score[killer.team]++; onKillCredit(killer);
+    onKillCredit(killer);
   }
+  def.onKill(killer, victim, wkey, head);
   for (const b of G.bots) if (b.target === victim) { b.target = null; b.mem.delete(victim); }
   addFeed(killer, victim, wkey, head);
   if (killer === player && victim !== player) { sfx('kill'); popup(head ? '+125 HOOFDSCHOT' : '+100 UITGESCHAKELD'); if (player.streak >= 3) banner(`${player.streak} OP RIJ`, ''); }
   if (victim === player) { $('death').classList.add('show'); $('dkiller').textContent = killer && killer !== player ? killer.name : 'jezelf'; $('dkiller').style.color = killer && killer !== player ? TEAMS[killer.team].css : '#fff'; $('dgun').textContent = wkey ? itemName(wkey) : ''; }
-  if (G.match.score[0] >= G.match.limit || G.match.score[1] >= G.match.limit) endMatch();
+  if (victim === player && def.noRespawn) $('respawn').textContent = 'Je kijkt mee tot de volgende ronde';
+  def.check(G.match);
 };
 function updateMatch(dt) {
-  const M = G.match;
+  const M = G.match, def = M.def;
   M.time -= dt; if (M.time <= 0) { M.time = 0; endMatch(); return; }
+  if (def.update) def.update(dt); if (G.state !== 'play') return;
+  if (def.noRespawn) return;
   for (const a of G.actors) if (!a.alive && G.time >= a.respawnAt) {
-    if (a === player) { player.revive(); $('death').classList.remove('show'); player.setLoadout(G.settings.primary, G.settings.secondary);
+    if (a === player) { player.revive(); $('death').classList.remove('show'); playerLoadout();
       const S = G.settings, k = player.kit; if (k.char !== S.char || k.tac.key !== S.tac || k.leth.key !== S.leth) { const keep = { ult: k.ult, streaks: k.streaks }; makeKit(player, S.char, S.tac, S.leth); player.kit.ult = keep.ult; player.kit.streaks = keep.streaks; } }
+    else if (def.weapon && a.setWeapon) a.setWeapon(def.weapon(a));
     a.spawn(pickSpawn(a, false)); if (a.kit) resetKit(a);
   }
 }
-function endMatch() {
+function endMatch(winTeam, why) {
   if (G.state === 'end') return;
   const M = G.match; G.state = 'end'; M.over = true; unlock(); document.body.classList.remove('playing');
-  const win = M.score[0] === M.score[1] ? -1 : M.score[0] > M.score[1] ? 0 : 1;
+  const me = player.team, raw = winTeam !== undefined ? winTeam : M.score[0] === M.score[1] ? -1 : M.score[0] > M.score[1] ? 0 : 1;
+  const win = raw === -1 ? -1 : raw === me ? 0 : 1;
   sfx(win === 0 ? 'win' : 'lose');
   $('endTitle').textContent = win === -1 ? 'GELIJKSPEL' : win === 0 ? 'OVERWINNING' : 'NEDERLAAG';
   $('endTitle').className = win === 0 ? 'win' : win === 1 ? 'lose' : '';
-  $('endScore').innerHTML = `<span style="color:${TEAMS[0].css}">${M.score[0]}</span> – <span style="color:${TEAMS[1].css}">${M.score[1]}</span>`;
+  $('endScore').innerHTML = `<span style="color:${TEAMS[0].css}">${M.score[0]}</span> – <span style="color:${TEAMS[1].css}">${M.score[1]}</span>` + (why ? `<small style="display:block;font-size:15px;margin-top:6px">${why}</small>` : '');
+  player.noReload = false; clearMarks(); $('obj').innerHTML = '';
   $('endBoard').innerHTML = boardHTML();
   const xp = Math.round(player.score / 4 + (win === 0 ? 250 : 100)); G.settings.xp = (G.settings.xp || 0) + xp; save();
   $('endXp').textContent = `+${xp} XP`;
@@ -166,8 +204,9 @@ function boardHTML() {
   let h = '';
   for (const t of [0, 1]) {
     const list = G.actors.filter(a => a.team === t && !a.isDrone).sort((a, b) => b.score - a.score);
-    h += `<table class="board t${t}"><tr><th style="color:${TEAMS[t].css}">${TEAMS[t].name} · ${G.match.score[t]}</th><th>K</th><th>D</th><th>Punten</th></tr>`;
-    for (const a of list) h += `<tr class="${a === player ? 'me' : ''}"><td>${a.name} <small style="color:${CHARS[a.char] ? CHARS[a.char].color : '#aaa'}">${CHARS[a.char] ? CHARS[a.char].name : ''}${a.st ? ' · ' + a.st.name : ''}</small></td><td>${a.kills}</td><td>${a.deaths}</td><td>${a.score}</td></tr>`;
+    const ex = G.match.def && G.match.def.boardExtra;
+    h += `<table class="board t${t}"><tr><th style="color:${TEAMS[t].css}">${TEAMS[t].name} · ${G.match.score[t]}</th>${ex ? '<th>Wapen</th>' : ''}<th>K</th><th>D</th><th>Punten</th></tr>`;
+    for (const a of list) h += `<tr class="${a === player ? 'me' : ''}${a.alive || !G.match.def.noRespawn ? '' : ' dead'}"><td>${a.name} <small style="color:${CHARS[a.char] ? CHARS[a.char].color : '#aaa'}">${CHARS[a.char] ? CHARS[a.char].name : ''}${a.st ? ' · ' + a.st.name : ''}</small></td>${ex ? `<td>${ex(a)}</td>` : ''}<td>${a.kills}</td><td>${a.deaths}</td><td>${a.score}</td></tr>`;
     h += '</table>';
   }
   return h;
@@ -217,7 +256,7 @@ function setT(el, v) { v = String(v); if (el._t !== v) { el._t = v; el.textConte
 function setV(el, p, v) { v = String(v); const k = '_v' + p; if (el[k] !== v) { el[k] = v; el.style.setProperty(p, v); } }
 function setS(el, p, v) { v = String(v); const k = '_s' + p; if (el[k] !== v) { el[k] = v; el.style[p] = v; } }
 function drawMinimap() {
-  const ctx = mini.getContext('2d'), w = mini.width, b = W.bounds, S = miniBase.S, zoom = w / (30 * S);
+  const ctx = mini.getContext('2d'), w = mini.width, b = W.bounds, S = miniBase.S, zoom = w / (38 * S);
   ctx.save(); ctx.clearRect(0, 0, w, w);
   ctx.beginPath(); ctx.arc(w / 2, w / 2, w / 2 - 2, 0, Math.PI * 2); ctx.clip();
   ctx.fillStyle = 'rgba(8,12,18,0.75)'; ctx.fillRect(0, 0, w, w);
@@ -229,6 +268,10 @@ function drawMinimap() {
     const enemy = a.team !== player.team; if (enemy && !(G.time - (a.lastShot || -9) < 1.6) && !(G.scan && G.scan[player.team] > G.time) && !(a.pingUntil > G.time) && !ultActive(player) ) continue;
     ctx.fillStyle = enemy ? '#ff5a3a' : TEAMS[a.team].css; ctx.beginPath(); ctx.arc((a.pos.x - b.x0) * S, (a.pos.z - b.z0) * S, 5 / zoom * 2, 0, Math.PI * 2); ctx.fill();
   }
+  // doelen van de spelmodus
+  const om = G.match && G.match.def && G.match.def.minimap ? G.match.def.minimap(G.match) : [];
+  for (const o of om) { ctx.strokeStyle = o.c; ctx.lineWidth = 3 / zoom * 2; ctx.beginPath(); ctx.arc((o.p.x - b.x0) * S, (o.p.z - b.z0) * S, Math.max(o.r * S, 6 / zoom * 2), 0, Math.PI * 2); ctx.stroke();
+    if (o.t) { ctx.save(); ctx.translate((o.p.x - b.x0) * S, (o.p.z - b.z0) * S); ctx.rotate(-player.yaw); ctx.fillStyle = o.c; ctx.font = `bold ${Math.round(14 / zoom * 2)}px system-ui`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(o.t, 0, 0); ctx.restore(); } }
   ctx.restore();
   // speler-pijl
   ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.moveTo(w / 2, w / 2 - 14); ctx.lineTo(w / 2 + 9, w / 2 + 10); ctx.lineTo(w / 2, w / 2 + 5); ctx.lineTo(w / 2 - 9, w / 2 + 10); ctx.fill();
@@ -239,10 +282,10 @@ function updateHUD() {
   const M = G.match, P = player, S = P.slot, Wp = P.W;
   setT($('sA'), M.score[0]); setT($('sB'), M.score[1]);
   setS($('bA'), 'width', (M.score[0] / M.limit * 100) + '%'); setS($('bB'), 'width', (M.score[1] / M.limit * 100) + '%');
-  const t = Math.ceil(M.time); setT($('timer'), `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`);
+  const t = Math.max(0, Math.ceil(M.def.clock ? M.def.clock(M) : M.time)); setT($('timer'), `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`);
   setT($('wname'), Wp.name); setT($('amag'), S.mag); setT($('ares'), S.reserve);
   $('amag').classList.toggle('low', S.mag <= Wp.mag * 0.25);
-  setS($('hpb'), 'width', P.hp + '%');
+  setS($('hpb'), 'width', P.hp + '%'); setS($('shb'), 'width', Math.round(P.shield / SHIELD * 100) + '%');
   setS($('vig'), 'opacity', P.alive ? clamp((70 - P.hp) / 60, 0, 0.85) : 0);
   const hint = P.alive && P.reloadT < 0 && S.mag <= Wp.mag * 0.25 ? (S.reserve > 0 ? 'HERLADEN' : 'GEEN MUNITIE') : '';
   setT($('hint'), hint);
@@ -250,7 +293,7 @@ function updateHUD() {
   const spr = lerp(Wp.spread[0], Wp.spread[1], P.adsK) * (Math.hypot(P.vel.x, P.vel.z) > 1 ? 1.35 : 1) * (P.onGround ? 1 : 2.2) + P.bloom;
   const px = Math.tan(spr * Math.PI / 180) / Math.tan(cam.fov * Math.PI / 360) * innerHeight / 2;
   const cr = $('cross'); setV(cr, '--g', Math.round(Math.max(6, px)) + 'px'); setS(cr, 'opacity', P.alive ? (1 - P.adsK) * (P.sprinting ? 0.15 : 1) : 0);
-  if (P.alive) setT($('respawn'), ''); else setT($('respawn'), `Terug in ${Math.max(0, P.respawnAt - G.time).toFixed(1)}`);
+  if (P.alive) setT($('respawn'), ''); else setT($('respawn'), M.def.noRespawn ? 'Je kijkt mee tot de volgende ronde' : `Terug in ${Math.max(0, P.respawnAt - G.time).toFixed(1)}`);
   // namen boven teamgenoten
   for (const a of G.bots) {
     let el = tagEls.get(a); if (!el) { el = document.createElement('div'); el.className = 'tag'; $('tags').appendChild(el); tagEls.set(a, el); }
@@ -260,6 +303,8 @@ function updateHUD() {
     else setS(el, 'display', 'none');
   }
   if (++miniT % 3 === 0) drawMinimap();
+  { const def = M.def, h = def.hud ? def.hud(M) : ''; if (h !== updateHUD.oh) { updateHUD.oh = h; $('obj').innerHTML = h; } }
+  updateMarks(cam);
   const showBoard = I.board || (I.pad && I.pad.buttons[8] && I.pad.buttons[8].pressed);
   $('board').classList.toggle('show', !!showBoard); if (showBoard) $('board').innerHTML = boardHTML();
 }
@@ -280,6 +325,7 @@ function updateAbilityHUD() {
     el.classList.toggle('c4', s.key === 'c4' && k.c4.length > 0);
   };
   slot('eqTac', k.tac, TACS); slot('eqLeth', k.leth, LETHS);
+  { const M = G.settings.padMap; setT($('kTac'), 'Q · ' + PAD_NAMES[M.tac]); setT($('kLeth'), 'G · ' + PAD_NAMES[M.leth]); setT($('ultKey'), 'ULTIMATE · Z · ' + PAD_NAMES[M.ult]); }
   if (isTouch) { setT($('tTac').firstChild, TACS[k.tac.key].icon); setT($('tLeth').firstChild, k.c4.length ? '💥' : LETHS[k.leth.key].icon); $('tUlt').classList.toggle('act', k.ult >= 1); setS($('tStreak'), 'opacity', k.streaks.length ? 1 : 0.35); }
   const ch = CHARS[k.char], u = $('ult'), act = ultActive(P);
   setV(u, '--p', Math.round((act ? (k.ultUntil - G.time) / 10 : k.ult) * 360) + 'deg'); setV(u, '--c', ch.color);
@@ -300,7 +346,7 @@ function updateAbilityHUD() {
 }
 G.onUltReady = () => popup(`${CHARS[player.kit.char].ult.toUpperCase()} KLAAR`);
 G.onUlt = c => banner(CHARS[c].ult.toUpperCase(), CHARS[c].ultDesc);
-G.onStreakEarned = s => banner(s.name.toUpperCase() + ' BESCHIKBAAR', I.mode === 'pad' ? 'Druk op D-pad → om te gebruiken' : isTouch ? 'Tik op de killstreak-knop' : 'Druk op X om te gebruiken');
+G.onStreakEarned = s => banner(s.name.toUpperCase() + ' BESCHIKBAAR', I.mode === 'pad' ? `Druk op ${PAD_NAMES[G.settings.padMap.streak]} om te gebruiken` : isTouch ? 'Tik op de killstreak-knop' : 'Druk op X om te gebruiken');
 G.onStreakUsed = (a, name) => { if (a.team === player.team) banner(a === player ? name.toUpperCase() : `${a.name}: ${name}`, ''); else banner(`VIJAND: ${name.toUpperCase()}`, name === 'Luchtaanval' ? 'Zoek dekking!' : ''); };
 G.onAirstrike = () => {};
 G.onFlashed = () => {}; G.onStunned = () => popup('VERDOOFD');
@@ -312,8 +358,8 @@ let panel = null, focusI = 0;
 function showPanel(id) {
   for (const p of document.querySelectorAll('.panel')) p.classList.toggle('show', p.id === id);
   panel = id; focusI = 0; document.body.classList.toggle('inmenu', !!id);
-  if (id === 'loadout') renderLoadout(); if (id === 'settings') renderSettings(); if (id === 'chars') renderChars();
-  if (id === 'menu') { $('xpv').textContent = `${G.settings.xp || 0} XP`; const c = CHARS[G.settings.char]; $('charSub').textContent = `${c.name} · ${c.role} · ${TACS[G.settings.tac].name} + ${LETHS[G.settings.leth].name}`; }
+  if (id === 'loadout') renderLoadout(); if (id === 'settings') renderSettings(); if (id === 'chars') renderChars(); if (id === 'padmap') renderPadMap(); if (id === 'setup') renderSetup();
+  if (id === 'menu') { $('playSub').textContent = `${(MODES[G.settings.mode] || MODES.tdm).name} · ${(MAPS[G.settings.map] || MAPS.nexus).name}`; $('xpv').textContent = `${G.settings.xp || 0} XP`; const c = CHARS[G.settings.char]; $('charSub').textContent = `${c.name} · ${c.role} · ${TACS[G.settings.tac].name} + ${LETHS[G.settings.leth].name}`; }
   setFocus();
 }
 function focusables() { return panel ? [...$(panel).querySelectorAll('.btn')] : []; }
@@ -333,18 +379,28 @@ function resume() { G.state = 'play'; showPanel(null); lock(canvas); }
 let backTo = 'menu';
 const actions = {
   play: () => startMatch(),
+  setup: () => { backTo = panel; showPanel('setup'); const f = focusables(); focusI = Math.max(0, f.findIndex(e => e.dataset.a === 'play')); setFocus(); },
   loadout: () => { backTo = panel; showPanel('loadout'); },
   chars: () => { backTo = panel; showPanel('chars'); },
-  settings: () => { backTo = panel; showPanel('settings'); },
+  settings: () => { if (panel !== 'padmap') backTo = panel; I.capture = null; showPanel('settings'); },
+  padmap: () => showPanel('padmap'),
   back: () => showPanel(backTo === 'pause' && G.state === 'paused' ? 'pause' : 'menu'),
   resume: () => resume(),
-  quit: () => { G.state = 'menu'; for (const b of G.bots) { b.alive = false; b.S.root.visible = false; } player.alive = false; $('death').classList.remove('show'); document.body.classList.remove('playing'); showPanel('menu'); },
+  quit: () => { clearMarks(); clearAbilities(); player.noReload = false; $('obj').innerHTML = ''; G.state = 'menu'; for (const b of G.bots) { b.alive = false; b.S.root.visible = false; } player.alive = false; $('death').classList.remove('show'); document.body.classList.remove('playing'); showPanel('menu'); },
   again: () => startMatch(),
   menu: () => actions.quit(),
   fullscreen: () => { const d = document.documentElement; try { (d.requestFullscreen || d.webkitRequestFullscreen).call(d); } catch (e) {} },
 };
 document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b) { audioInit(); sfx('ui'); actions[b.dataset.a](); } });
 
+const MODE_ICON = { tdm: '⚔', gg: '🔫', hardpoint: '◎', snd: '💣' }, MAP_ICON = { nexus: '☢', haven: '⚓', kantoor: '🏢', sneeuw: '❄' };
+function renderSetup() {
+  const S = G.settings;
+  $('modeList').innerHTML = Object.entries(MODES).map(([k, m]) => `<div class="btn card ${S.mode === k ? 'sel' : ''}" data-mode="${k}"><div class="cico">${MODE_ICON[k] || ''}</div><b>${m.name}</b><small>${m.desc}</small></div>`).join('');
+  $('mapList').innerHTML = Object.entries(MAPS).map(([k, m]) => `<div class="btn card ${S.map === k ? 'sel' : ''}" data-map="${k}"><div class="cico">${MAP_ICON[k] || ''}</div><b>${m.name}</b><small>${m.desc}</small></div>`).join('');
+  for (const c of $('setup').querySelectorAll('[data-mode]')) c.onclick = () => { S.mode = c.dataset.mode; save(); sfx('swap'); const f = focusI; renderSetup(); focusI = f; setFocus(); };
+  for (const c of $('setup').querySelectorAll('[data-map]')) c.onclick = () => { S.map = c.dataset.map; save(); sfx('swap'); const f = focusI; renderSetup(); focusI = f; setFocus(); };
+}
 function renderChars() {
   $('charList').innerHTML = Object.entries(CHARS).map(([k, c]) => `<div class="btn card char ${G.settings.char === k ? 'sel' : ''}" data-c="${k}" style="--cc:${c.color}"><div class="cico">${c.icon}</div><b>${c.name}</b><small>${c.role}</small>
     <div class="ab"><em>PASSIEF</em>${c.passive}</div><div class="ab"><em>ULTIMATE · ${c.ult}</em>${c.ultDesc}</div></div>`).join('');
@@ -379,6 +435,19 @@ function renderSettings() {
   $('optList').innerHTML = OPTS.map(o => `<div class="btn opt" data-k="${o[0]}"><span>${o[1]}</span><span class="ctl"><i data-d="-1">◀</i><b>${val(o)}</b><i data-d="1">▶</i></span></div>`).join('');
   for (const el of $('optList').querySelectorAll('.opt')) el.onclick = e => { const d = e.target.dataset.d ? +e.target.dataset.d : 1; adjust(el.dataset.k, d); const f = focusI; renderSettings(); focusI = f; setFocus(); };
 }
+function renderPadMap() {
+  const S = G.settings, M = S.padMap;
+  const pre = Object.keys(PAD_PRESETS).find(k => PAD_ACTIONS.every(([a]) => PAD_PRESETS[k][a] === M[a]));
+  $('padPresets').innerHTML = [['standaard', 'Standaard'], ['tactisch', 'Tactisch (bukken op R3)']].map(([k, n]) => `<div class="btn ${pre === k ? 'sel' : ''}" data-pre="${k}">${n}</div>`).join('');
+  $('padList').innerHTML = PAD_ACTIONS.map(([a, n]) => `<div class="btn opt ${I.capture && padWait === a ? 'wait' : ''}" data-pa="${a}"><span>${n}</span><span class="ctl"><b>${I.capture && padWait === a ? 'Druk op een knop…' : PAD_NAMES[M[a]]}</b></span></div>`).join('');
+  for (const el of $('padPresets').querySelectorAll('[data-pre]')) el.onclick = () => { S.padMap = Object.assign({}, PAD_PRESETS[el.dataset.pre]); save(); sfx('swap'); const f = focusI; renderPadMap(); focusI = f; setFocus(); };
+  for (const el of $('padList').querySelectorAll('[data-pa]')) el.onclick = () => {
+    padWait = el.dataset.pa;
+    I.capture = i => { if (i >= 0) { const a = padWait, old = M[a]; for (const [o] of PAD_ACTIONS) if (o !== a && M[o] === i) M[o] = old; M[a] = i; save(); sfx('swap'); } padWait = null; const f = focusI; renderPadMap(); focusI = f; setFocus(); };
+    const f = focusI; renderPadMap(); focusI = f; setFocus();
+  };
+}
+let padWait = null;
 function updatePadBadge() {
   const b = $('padBadge');
   if (I.padConnected) { b.innerHTML = `🎮 <b>${I.padName}</b> verbonden`; b.className = 'on'; }
@@ -406,7 +475,7 @@ function frame() {
     if (G.state === 'play') { updateHUD(); updateAbilityHUD(); }
   } else if (G.state === 'menu' || G.state === 'end' || G.state === 'loading') {
     // langzame camerarit over de kaart als achtergrond
-    menuT += dt * 0.05; cam.position.set(Math.cos(menuT) * 24, 11, Math.sin(menuT) * 19); cam.rotation.set(0, 0, 0); cam.lookAt(0, 1.5, 0);
+    menuT += dt * 0.05; { const b = W.bounds, cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2, rx = (b.x1 - b.x0) * 0.4, rz = (b.z1 - b.z0) * 0.4; cam.position.set(cx + Math.cos(menuT) * rx, 13, cz + Math.sin(menuT) * rz); cam.rotation.set(0, 0, 0); cam.lookAt(cx, 1.5, cz); }
     cam.fov = 60; cam.updateProjectionMatrix();
     for (const b of G.bots) if (b.dead) b.update(dt);
   }

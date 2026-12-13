@@ -1,6 +1,6 @@
 // De speler: bewegen (sprinten, sliden, klimmen), first-person armen met wapen, terugslag, herladen, richthulp.
 import * as THREE from 'three';
-import { G, V3, clamp, lerp, damp, rand, angDiff } from './util.js';
+import { G, V3, clamp, lerp, damp, rand, angDiff, SHIELD } from './util.js';
 import { I, rumble, resetTouchAds } from './input.js';
 import { WEAPONS } from './guns.js';
 import { buildGun } from './guns.js';
@@ -28,7 +28,7 @@ export class Player {
     Object.assign(this, { isPlayer: true, name: 'Jij', team, pos: new V3(), vel: new V3(), yaw: 0, pitch: 0, hp: 100, alive: false, height: STAND,
       kills: 0, deaths: 0, score: 0, lastHit: -9, streak: 0 });
     this.eyeY = 1.62; this.onGround = true; this.crouched = false; this.slideT = 0; this.slideDir = new V3();
-    this.mantle = null; this.sprinting = false; this.sprintOut = 0; this.adsK = 0; this.ads = false;
+    this.mantle = null; this.sprinting = false; this.sprintOut = 0; this.adsK = 0; this.ads = false; this.throwT = -1; this.prevFire = false; this.snapT = 0;
     this.slots = []; this.cur = 0; this.reloadT = -1; this.swapT = -1; this.swapTo = -1; this.nextShot = 0; this.prevFire = false; this.bloom = 0;
     this.recPend = new THREE.Vector2(); this.recRet = new THREE.Vector2(); this.lastShot = -9; this.shots = 0;
     this.kz = sp(); this.kr = sp(); this.ky = sp(); this.sx = sp(); this.sy = sp(); this.land = sp(); this.bob = 0; this.bobAmp = 0; this.stepD = 0;
@@ -48,7 +48,7 @@ export class Player {
     this.flashT = 0;
   }
   setLoadout(primary, secondary) {
-    this.slots = [primary, secondary].map(k => ({ key: k, mag: WEAPONS[k].mag, reserve: WEAPONS[k].mag * 4 }));
+    this.slots = [primary, secondary].filter(Boolean).map(k => ({ key: k, mag: WEAPONS[k].mag, reserve: WEAPONS[k].mag * 4 }));
     for (const s of this.slots) if (!this.guns[s.key]) { const g = buildGun(s.key); g.visible = false; this.gunHolder.add(g); this.guns[s.key] = g; }
     this.cur = 0; this.equip();
   }
@@ -61,10 +61,10 @@ export class Player {
   }
   resetMag() { const u = this.gun.userData; u.mag.position.copy(u.magRest); u.mag.rotation.copy(u.magRot); u.mag.visible = true; if (u.slide) u.slide.position.z = -0.06; }
   spawn(s) {
-    this.pos.set(s.x, s.y, s.z); this.vel.set(0, 0, 0); this.yaw = s.yaw; this.pitch = 0; this.hp = 100; this.alive = true; this.height = STAND; this.crouched = false; this.slideT = 0;
+    this.pos.set(s.x, s.y, s.z); this.vel.set(0, 0, 0); this.yaw = s.yaw; this.pitch = 0; this.hp = 100; this.shield = SHIELD; this.alive = true; this.height = STAND; this.crouched = false; this.slideT = 0;
     this.mantle = null; this.reloadT = -1; this.swapT = -1; this.adsK = 0; this.recPend.set(0, 0); this.recRet.set(0, 0); this.bloom = 0; this.lastHit = -9; this.streak = 0;
     for (const sl of this.slots) { sl.mag = WEAPONS[sl.key].mag; sl.reserve = WEAPONS[sl.key].mag * 4; }
-    this.cur = 0; this.equip(); this.swapT = 0; this.swapTo = -1; this.spawnT = G.time; this.eyeY = 1.62; this.camY = this.pos.y + 1.62;
+    this.cur = 0; this.equip(); this.swapT = 0; this.swapTo = -1; this.spawnT = G.time; this.throwT = -1; this.sprinting = false; this.sprintOut = 0; this.prevFire = false; this.snapT = 0; this.ads = false; this.eyeY = 1.62; this.camY = this.pos.y + 1.62;
     resetTouchAds();
   }
   forward(out = new V3()) { const cp = Math.cos(this.pitch); return out.set(-Math.sin(this.yaw) * cp, Math.sin(this.pitch), -Math.cos(this.yaw) * cp); }
@@ -214,7 +214,7 @@ export class Player {
       if (prev < 0.45 && this.swapT >= 0.45 && this.swapTo >= 0) { this.cur = this.swapTo; this.swapTo = -1; this.equip(); }
       if (this.swapT >= 1) this.swapT = -1;
     }
-    if (I.reload && this.reloadT < 0 && S.mag < W.mag && S.reserve > 0 && this.swapT < 0) this.startReload();
+    if (I.reload && !this.noReload && this.reloadT < 0 && S.mag < W.mag && S.reserve > 0 && this.swapT < 0) this.startReload();
     if (this.reloadT >= 0) this.reloading(dt);
     // vuren
     if (this.throwT >= 0) { this.throwT += dt / 0.5; if (this.throwT >= 1) this.throwT = -1; }
@@ -379,6 +379,13 @@ export class Player {
   revive() { this.gunHolder.visible = true; this.arms.root.visible = true; }
   updateDead(dt) {
     const cam = G.cam, k = Math.min(1, (G.time - this.deathT) / 0.7);
+    // Search & Destroy: na een paar seconden meekijken met een teamgenoot
+    if (G.match && G.match.def && G.match.def.noRespawn && G.time - this.deathT > 2.5) {
+      if (!this.spec || !this.spec.alive) this.spec = G.actors.find(a => a.alive && !a.isDrone && a.team === this.team && a !== this);
+      const s = this.spec;
+      if (s) { const yaw = s.yaw, back = new V3(Math.sin(yaw) * 3.2, 2.2, Math.cos(yaw) * 3.2), want = s.pos.clone().add(back);
+        cam.position.lerp(want, Math.min(1, dt * 6)); cam.rotation.set(0, 0, 0); cam.lookAt(s.pos.x, s.pos.y + 1.5, s.pos.z); return; }
+    }
     cam.position.set(this.deathPos.x, lerp(this.deathPos.y, this.pos.y + 0.35, smooth(k)), this.deathPos.z);
     cam.rotation.z = lerp(0, 0.35, k);
     if (this.killer && this.killer.pos) {

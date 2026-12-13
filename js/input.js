@@ -9,7 +9,7 @@ export const I = {
 const keys = {}; let mdx = 0, mdy = 0, mouseFire = false, mouseAds = false, wheel = 0;
 const edge = { jump: false, crouch: false, reload: false, swap: false, pause: false, slot: -1, tac: false, leth: false, ult: false, streak: false };
 let sprintToggle = false, padPrev = [], padLook = { x: 0, y: 0 };
-const touch = { move: { x: 0, y: 0 }, look: { x: 0, y: 0 }, fire: false, ads: false, sprint: false };
+const touch = { move: { x: 0, y: 0 }, look: { x: 0, y: 0 }, fire: false, ads: false, sprint: false, use: false };
 export const isTouch = matchMedia('(pointer:coarse)').matches && (navigator.maxTouchPoints > 0 || 'ontouchstart' in window);
 
 export function initInput(canvas, onMenuNav) {
@@ -87,13 +87,18 @@ export function pollInput(dt) {
       padLook.y += (tgtY - padLook.y) * Math.min(1, dt * (Math.abs(tgtY) > Math.abs(padLook.y) ? 9 : 22));
       if (Math.abs(rx) > 0.95) padLook.x *= 1 + dt * 0.8;
       lx += padLook.x * dt; ly += padLook.y * dt;
-      if (b(7)) fire = true; if (b(6)) ads = true;
-      if (pressed(0)) I.jump = true; if (pressed(1)) I.crouch = true; if (b(1)) crouchHeld = crouchHeld || false;
-      if (pressed(2)) I.reload = true; if (pressed(3)) I.swap = true; if (pressed(9)) I.pause = true;
-      if (pressed(10)) sprintToggle = !sprintToggle;
-      if (pressed(4)) I.tac = true; if (pressed(5)) I.leth = true; if (pressed(12) || pressed(11)) I.ult = true; if (pressed(15)) I.streak = true;
+      const K = S.padMap;
+      if (b(K.fire)) fire = true; if (b(K.ads)) ads = true;
+      if (pressed(K.jump)) I.jump = true; if (pressed(K.crouch)) I.crouch = true;
+      if (pressed(K.reload)) I.reload = true; if (pressed(K.swap)) I.swap = true; if (pressed(9)) I.pause = true;
+      if (pressed(K.sprint)) sprintToggle = !sprintToggle;
+      if (pressed(K.tac)) I.tac = true; if (pressed(K.leth)) I.leth = true; if (pressed(K.ult)) I.ult = true; if (pressed(K.streak)) I.streak = true;
       if (my < 0.3) sprintToggle = false;
       if (sprintToggle) sprint = true;
+    } else if (I.capture) {
+      // knop toewijzen in het instellingenmenu: de eerstvolgende knop telt
+      for (let i = 0; i < 16; i++) if (i !== 9 && i !== 8 && pressed(i)) { const cb = I.capture; I.capture = null; cb(i); break; }
+      if (pressed(9)) { const cb = I.capture; I.capture = null; cb(-1); }
     } else {
       // menu-navigatie met D-pad / stick
       navCd -= dt;
@@ -117,6 +122,8 @@ export function pollInput(dt) {
   const m = Math.hypot(mx, my); if (m > 1) { mx /= m; my /= m; }
   I.move.x = mx; I.move.y = my; I.lookX = lx; I.lookY = ly * (I.mode === 'kbm' && S.invertY ? -1 : 1);
   I.fire = fire; I.ads = ads; I.sprint = sprint; I.crouchHeld = crouchHeld;
+  // vasthouden om de bom te plaatsen/onschadelijk te maken: F, herlaadknop of de touch-herlaadknop
+  I.use = !!(keys.KeyF || keys.KeyR) || !!(p && G.state === 'play' && p.buttons[S.padMap.reload] && p.buttons[S.padMap.reload].pressed) || touch.use;
 }
 export function rumble(strong, weak, ms) {
   const p = I.pad; if (!p || !p.vibrationActuator) return;
@@ -151,7 +158,7 @@ function setupTouch() {
   btn('tAds', () => { touch.ads = !touch.ads; $('tAds').classList.toggle('act', touch.ads); });
   btn('tJump', () => { edge.jump = true; }, null, true);
   btn('tCrouch', () => { edge.crouch = true; }, null, true);
-  btn('tReload', () => { edge.reload = true; });
+  btn('tReload', () => { edge.reload = true; touch.use = true; }, () => { touch.use = false; });
   btn('tSwap', () => { edge.swap = true; });
   btn('tPause', () => { edge.pause = true; });
   btn('tTac', () => { edge.tac = true; });

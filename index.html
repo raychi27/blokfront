@@ -68,6 +68,15 @@ body.playing #hud{display:block}
 #wname{font-size:13px;letter-spacing:.2em;color:var(--dim);font-weight:700}
 #amag{font-size:40px;font-weight:800;line-height:1}#amag.low{color:#ff6a5a}#ares{font-size:18px;color:var(--dim);font-weight:700;margin-left:4px}
 #hpw{width:190px;height:6px;background:rgba(255,255,255,.12);border-radius:3px;margin-top:8px;overflow:hidden;margin-left:auto}#hpb{height:100%;background:linear-gradient(90deg,#7ef0a2,#e9fff1);width:100%}
+#padPresets{display:flex;gap:8px}#padPresets .btn{flex:1;text-align:center}#padPresets .btn.sel{border-color:var(--blue);background:rgba(63,169,255,.18)}.opt.wait b{color:var(--acc)}
+#obj{position:absolute;left:50%;top:calc(max(10px,env(safe-area-inset-top)) + 58px);transform:translateX(-50%);text-align:center;font-size:13px;letter-spacing:.06em;color:#e8eef6;text-shadow:0 1px 3px #000a;white-space:nowrap}
+#obj b{color:var(--acc);margin-right:6px}#obj .prog{width:220px;height:7px;margin:7px auto 0;background:#fff2;border-radius:4px;overflow:hidden}#obj .prog i{display:block;height:100%;background:linear-gradient(90deg,#ffd24a,#fff3bf)}
+#obj .hint3{margin-top:6px;color:#ffd24a;font-weight:700}
+.wmark{position:absolute;left:0;top:0;text-align:center;font-weight:800;color:var(--c,#fff);text-shadow:0 0 6px #000c;pointer-events:none;display:none}
+.wmark b{display:block;font-size:18px;width:30px;height:30px;line-height:28px;border:2px solid var(--c,#fff);border-radius:50%;margin:0 auto;background:#0006}.wmark span{font-size:11px;color:#fff}
+.card .mtag{display:inline-block;font-size:10px;letter-spacing:.1em;padding:2px 6px;border-radius:4px;background:#ffffff1a;margin-top:6px}
+#shw{width:190px;height:5px;background:rgba(80,170,255,.14);border-radius:3px;margin-top:8px;overflow:hidden;margin-left:auto}#shb{height:100%;background:linear-gradient(90deg,#3f9bff,#bfe6ff);width:100%;box-shadow:0 0 8px #3fa9ff}
+#shw+#hpw{margin-top:4px}
 #hint{position:absolute;left:50%;top:calc(50% + 46px);transform:translateX(-50%);font-weight:800;letter-spacing:.2em;font-size:13px;color:var(--acc);text-shadow:0 1px 3px #000}
 #popup{position:absolute;left:50%;top:calc(50% + 70px);transform:translateX(-50%);font-weight:900;letter-spacing:.12em;color:var(--acc);opacity:0;font-size:15px;text-shadow:0 2px 6px #000}
 #popup.show{animation:pu 1.4s ease-out}@keyframes pu{0%{opacity:0;transform:translate(-50%,8px) scale(.9)}12%{opacity:1;transform:translate(-50%,0) scale(1.08)}75%{opacity:1}100%{opacity:0;transform:translate(-50%,-10px)}}
@@ -150,7 +159,7 @@ body.touch #streaks{top:calc(max(10px,env(safe-area-inset-top)) + 200px)}body.to
   <canvas id="mini" width="300" height="300"></canvas>
   <div id="score"><div class="sc" id="scA"><span class="n" id="sA">0</span><div class="bar"><i id="bA"></i></div></div><div id="timer">8:00</div><div class="sc" id="scB"><span class="n" id="sB">0</span><div class="bar"><i id="bB"></i></div></div></div>
   <div id="feed"></div>
-  <div id="tags"></div>
+  <div id="tags"></div><div id="wmarks"></div><div id="obj"></div>
   <div id="vig"></div>
   <div id="dmgs"></div>
   <div id="cross"><i></i><i></i><i></i><i></i><b></b></div>
@@ -159,7 +168,7 @@ body.touch #streaks{top:calc(max(10px,env(safe-area-inset-top)) + 200px)}body.to
   <div id="popup"></div>
   <div id="banner"></div>
   <div id="death"><div class="t">UITGESCHAKELD DOOR</div><div class="k" id="dkiller"></div><div class="t" id="dgun"></div><div id="respawn"></div></div>
-  <div id="ammo"><div id="wname">M4</div><div><span id="amag">30</span><span id="ares">120</span></div><div id="hpw"><div id="hpb"></div></div></div>
+  <div id="ammo"><div id="wname">M4</div><div><span id="amag">30</span><span id="ares">120</span></div><div id="shw"><div id="shb"></div></div><div id="hpw"><div id="hpb"></div></div></div>
   <div id="board"></div>
   <div id="equip"><div class="eq" id="eqTac"><span class="k" id="kTac">Q · L1</span><span class="ic"></span><span class="n"></span></div><div class="eq" id="eqLeth"><span class="k" id="kLeth">G · R1</span><span class="ic"></span><span class="n"></span></div></div>
   <div id="ultKey">ULTIMATE · Z · D-pad ↑</div><div id="ult"><span id="ultIc"></span><span id="ultPct"></span></div>
@@ -186,14 +195,22 @@ body.touch #streaks{top:calc(max(10px,env(safe-area-inset-top)) + 200px)}body.to
 </div>
 
 <div class="panel" id="menu"><div class="box">
-  <div class="logo" style="font-size:clamp(34px,6vw,62px);text-align:left">BLOKFRONT<small style="text-align:left">NEXUS · TEAM DEATHMATCH 4V4</small></div>
-  <div class="btn big" data-a="play">SPELEN<small>Team Deathmatch · Nexus · eerste team naar 40 kills</small></div>
+  <div class="logo" style="font-size:clamp(34px,6vw,62px);text-align:left">BLOKFRONT<small style="text-align:left">4 TEGEN 4 · 4 MAPS · 4 SPELMODI</small></div>
+  <div class="btn big" data-a="setup">SPELEN<small id="playSub">Team Deathmatch · Nexus</small></div>
   <div class="btn" data-a="chars">PERSONAGE<small id="charSub"></small></div>
   <div class="row"><div class="btn" data-a="loadout">UITRUSTING<small>Wapens, tactisch en dodelijk</small></div><div class="btn" data-a="settings">INSTELLINGEN<small>Gevoeligheid, FOV, graphics</small></div></div>
   <div class="btn" data-a="fullscreen">VOLLEDIG SCHERM</div>
   <div id="padBadge"></div>
-  <div class="hint2" id="pcHelp"><div class="keys"><b>WASD</b><span>lopen · Shift sprint · Spatie springen/klimmen · C bukken (sprint+C = sliden)</span><b>Muis</b><span>links schieten · rechts richten · R herladen · Q/1/2/scrollen wisselen · Tab score</span><b>Abilities</b><span>Q tactisch · G dodelijk (C4: nog eens = ontploffen) · Z ultimate · X killstreak · E/scrollen wisselen</span><b>PS-controller</b><span>R2 vuur · L2 richten · L3 sprint · ✕ springen · ◯ bukken/sliden · ▢ herladen · △ wisselen · L1 tactisch · R1 dodelijk · D-pad ↑ of R3 ultimate · D-pad → killstreak</span></div></div>
-  <div class="hint2">Fase 1 van de nieuwe Blokfront · <span id="xpv">0 XP</span></div>
+  <div class="hint2" id="pcHelp"><div class="keys"><b>WASD</b><span>lopen · Shift sprint · Spatie springen/klimmen · C bukken (sprint+C = sliden)</span><b>Muis</b><span>links schieten · rechts richten · R herladen · Q/1/2/scrollen wisselen · Tab score</span><b>Abilities</b><span>Q tactisch · G dodelijk (C4: nog eens = ontploffen) · Z ultimate · X killstreak · E/scrollen wisselen</span><b>PS-controller</b><span>R2 vuur · L2 richten · L3 sprint · ✕ springen · ◯ bukken/sliden · ▢ herladen · △ wisselen · L1 tactisch · R1 dodelijk · D-pad ↑ ultimate · D-pad → killstreak · knoppen aan te passen bij Instellingen</span></div></div>
+  <div class="hint2">Blokfront · <span id="xpv">0 XP</span></div>
+</div></div>
+
+<div class="panel" id="setup"><div class="box" style="width:min(900px,100%)">
+  <h2>SPELMODUS</h2>
+  <div class="scroll"><div class="cards" id="modeList" style="grid-template-columns:repeat(auto-fill,minmax(190px,1fr))"></div>
+  <h2 style="margin-top:14px">MAP</h2>
+  <div class="cards" id="mapList" style="grid-template-columns:repeat(auto-fill,minmax(190px,1fr))"></div></div>
+  <div class="row"><div class="btn" data-a="back" data-back>◀ TERUG</div><div class="btn big" data-a="play" id="goBtn">START</div></div>
 </div></div>
 
 <div class="panel" id="loadout"><div class="box">
@@ -218,7 +235,16 @@ body.touch #streaks{top:calc(max(10px,env(safe-area-inset-top)) + 200px)}body.to
 <div class="panel" id="settings"><div class="box">
   <h2>INSTELLINGEN</h2>
   <div class="scroll" id="optList" style="display:flex;flex-direction:column;gap:8px"></div>
+  <div class="btn" data-a="padmap">🎮 CONTROLLER-KNOPPEN AANPASSEN</div>
   <div class="btn" data-a="back" data-back>◀ TERUG</div>
+</div></div>
+
+<div class="panel" id="padmap"><div class="box">
+  <h2>CONTROLLER-KNOPPEN</h2>
+  <div class="row2" id="padPresets"></div>
+  <div class="scroll" id="padList" style="display:flex;flex-direction:column;gap:8px;margin-top:10px"></div>
+  <div class="hint2" style="margin-top:8px">Kies een actie en druk daarna op de knop die je wilt gebruiken. Zit die knop al ergens anders op, dan wisselen ze om. Options blijft altijd pauze.</div>
+  <div class="btn" data-a="settings" data-back>◀ TERUG</div>
 </div></div>
 
 <div class="panel" id="pause"><div class="box" style="margin:auto;width:min(420px,100%)">
