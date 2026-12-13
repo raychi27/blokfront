@@ -37,7 +37,7 @@ export function flashLight(pos, intensity, dist) {
   let L = lights.find(l => l.intensity <= 0.01); if (!L && lights.length < 4) { L = new THREE.PointLight('#ffc070', 0, dist, 2); scene.add(L); lights.push(L); }
   if (L) { L.position.copy(pos); L.intensity = intensity; L.distance = dist; }
 }
-const SURF = { metal: ['#ffd27a', '#bfc6cf'], dust: ['#b47a52', '#8a5a3c'], concrete: ['#a9a59f', '#77736d'], body: ['#d8d0c4', '#9a9286'] };
+const SURF = { metal: ['#ffd27a', '#bfc6cf'], dust: ['#b47a52', '#8a5a3c'], concrete: ['#a9a59f', '#77736d'], body: ['#d8d0c4', '#9a9286'], wood: ['#9a7650', '#6b4a30'], plaster: ['#e6e2da', '#bdb8ae'], glass: ['#d8f2ff', '#9fd8f0'] };
 export function impact(point, normal, surf = 'metal', decal = true) {
   const cols = SURF[surf] || SURF.metal;
   if (decal && normal) {

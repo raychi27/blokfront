@@ -57,10 +57,8 @@ const tdm = {
 // ======================= GUN GAME =======================
 // elke 2 kills een nieuw wapen; wie als eerste door de hele rij is, wint (in teams van 4)
 export function ggLadder() {
-  const all = [...PRIMARIES, ...SECONDARIES].filter(k => WEAPONS[k] && !WEAPONS[k].hidden);
-  const order = ['mp5', 'm4', 'ak'], rest = all.filter(k => !order.includes(k) && k !== 'pistol');
-  const list = [...order.filter(k => all.includes(k)), ...rest]; if (all.includes('pistol')) list.push('pistol');
-  return list;
+  // vaste volgorde, de RPG doet niet mee; het pistool is het laatste wapen
+  return ['vector', 'mp5', 'm4', 'ak', 'rpk', 'm870', 'sks', 'l96', 'revolver', 'pistol'].filter(k => WEAPONS[k]);
 }
 const GG_KILLS = 2;
 const gg = {

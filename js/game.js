@@ -1,7 +1,7 @@
 // Hoofdprogramma: renderer, wedstrijd (Team Deathmatch 4 tegen 4), HUD, menu's met controller-navigatie.
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { G, $, V3, loadSave, save, rand, pick, clamp, lerp, SHIELD, PAD_NAMES, PAD_ACTIONS, PAD_PRESETS } from './util.js';
+import { G, $, V3, loadSave, save, cloudInit, rand, pick, clamp, lerp, SHIELD, PAD_NAMES, PAD_ACTIONS, PAD_PRESETS } from './util.js';
 import { audioInit, setVolume, sfx } from './audio.js';
 import { buildMap, buildSky, MAPS } from './world.js';
 import { MODES, initModes, clearMarks, updateMarks } from './modes.js';
@@ -10,11 +10,16 @@ import { initFx, updateFx, clearFx } from './fx.js';
 import { I, initInput, pollInput, lock, unlock, isTouch } from './input.js';
 import { Player } from './player.js';
 import { Bot, BOT_NAMES } from './bots.js';
-import { WEAPONS, PRIMARIES, SECONDARIES } from './guns.js';
+import { WEAPONS, PRIMARIES, SECONDARIES, ATT, SLOTS, slotsFor, attUnlockLevel, wstats, WMAX, wxpFor } from './guns.js';
+import { PERKS, PERK_SLOTS, chosenAtt, chosenPerks, attUnlocked, perkUnlocked, weaponLevel, wxp, myLevel, plevel, pxpFor, PMAX, levelProgress, addWeaponXP, addPlayerXP } from './progress.js';
 import { STYLES } from './bots.js';
-import { CHARS, TACS, LETHS, STREAKS, makeKit, resetKit, updateKit, onKillCredit, initAbilities, updateAbilities, clearAbilities, itemName, ultActive, mods, hookWorld } from './abilities.js';
+import { dropAmmo } from './abilities.js';
+import { initEvents, setupEvents, updateEvents, clearEvents } from './events.js';
+import { resetProps } from './props.js';
+import { CHARS, TACS, LETHS, STREAKS, streakCost, makeKit, resetKit, updateKit, onKillCredit, initAbilities, updateAbilities, clearAbilities, itemName, ultActive, mods, hookWorld } from './abilities.js';
 
 G.settings = loadSave();
+cloudInit(() => { try { setVolume(); applyGfx(); if (cam) { cam.fov = G.settings.fov; cam.updateProjectionMatrix(); } if (panel) showPanel(panel); } catch (e) {} });
 const canvas = $('c');
 let renderer, scene, cam, sun, hemi, env, W, player, mapRoot = null, clock = new THREE.Timer();
 G.input = I;
@@ -38,7 +43,7 @@ async function boot() {
   const sc = sun.shadow.camera; sc.left = -36; sc.right = 36; sc.top = 30; sc.bottom = -30; sc.near = 1; sc.far = 120; sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
   applyGfx(); resize(); window.addEventListener('resize', resize);
   setLoad(0.08, 'Wereld bouwen…'); await frameWait();
-  initFx(scene); initAbilities(scene); loadMap(G.settings.map);
+  initFx(scene); initAbilities(scene); initEvents({ scene, sun, hemi }); loadMap(G.settings.map);
   setLoad(0.2, 'Soldaten laden…');
   await loadCharacters('assets/soldier.json', p => setLoad(0.2 + p * 0.6));
   setLoad(0.85, 'Wapens bouwen…'); await frameWait();
@@ -119,7 +124,10 @@ function pickSpawn(actor, first) {
       else if (d < 20) ally += 1;
     }
     if (occupied) continue;
-    const sc = Math.min(dmin, 40) + ally * 1.5 + rand(0, 5) + (W.spawns[side].includes(s) ? 3 : 0);
+    // eigen kant van de map heeft voorkeur, en niet vlak bij waar je net doodging
+    const own = W.prog(p), sideB = first ? 0 : (side === 0 ? 1 - own : own) * 8;
+    const dd = actor.deathAt && !first ? Math.hypot(actor.deathAt.x - s.x, actor.deathAt.z - s.z) : 99;
+    const sc = Math.min(dmin, 40) + Math.min(ally, 3) * 1.5 + rand(0, 4) + (W.spawns[side].includes(s) ? 3 : 0) + sideB - (dd < 12 ? 12 - dd : 0);
     if (sc > bs) { bs = sc; best = s; }
   }
   best = best || pick(W.spawns[side]); if (first) best.used = true;
@@ -131,7 +139,8 @@ function startMatch() {
   audioInit(); setVolume();
   const S = G.settings, mk = MODES[S.mode] ? S.mode : 'tdm';
   loadMap(S.map);
-  clearFx(); clearAbilities(); clearMarks(); $('feed').innerHTML = '';
+  clearEvents(); clearFx(); clearAbilities(); clearMarks(); resetProps(); $('feed').innerHTML = '';
+  G.rep = { shots: 0, hits: 0, heads: 0, dmg: 0, wk: {}, kills: [], deaths: [], best: 0, bangs: 0, revenge: 0 }; G.vs = new Map(); G.nemesis = null; setupEvents();
   G.actors = [player, ...G.bots];
   const def = MODES[mk];
   G.match = { mode: mk, def, score: [0, 0], limit: 40, time: 8 * 60, over: false };
@@ -146,28 +155,35 @@ function startMatch() {
 function spawnAll(first) {
   for (const t of [0, 1]) for (const s of W.spawns[t]) s.used = false;
   const def = G.match.def;
-  for (const b of G.bots) { b.setWeapon(def.weapon ? def.weapon(b) : pick(b.st.w)); b.spawn(pickSpawn(b, true)); resetKit(b, first); if (first) b.kit.streaks.length = 0; b.think = rand(0.2, 1.2); b.mem.clear(); b.target = null; b.respawnAt = 0; }
+  for (const b of G.bots) { b.setWeapon(def.weapon ? def.weapon(b) : pick(b.st.w)); b.spawn(pickSpawn(b, true)); resetKit(b, first); if (first) { b.kit.streaks.length = 0; b.streakSet = ['scan', pick(['mortar', 'napalm', 'rcxd', 'missile']), pick(['turret', 'drone', 'heli', 'gunship'])]; } b.think = rand(0.2, 1.2); b.mem.clear(); b.target = null; b.respawnAt = 0; }
   playerLoadout(); player.revive(); player.spawn(pickSpawn(player, true)); resetKit(player, first); player.respawnAt = 0; player.noReload = false;
   $('death').classList.remove('show');
 }
-function playerLoadout() { const def = G.match.def; if (def.weapon) player.setLoadout(def.weapon(player)); else player.setLoadout(G.settings.primary, G.settings.secondary); }
-function resetRound() { clearFx(); clearAbilities(); for (const a of G.actors) { a.objRoll = Math.random(); a.objOff = null; } spawnAll(false); sfx('spawn'); }
+function playerLoadout() { const def = G.match.def, S = G.settings; player.perks = chosenPerks(); player.streakSet = chosenStreaks();
+  if (def.weapon) player.setLoadout(def.weapon(player));
+  else player.setLoadout({ key: S.primary, att: chosenAtt(S.primary) }, { key: S.secondary, att: chosenAtt(S.secondary) }); }
+function resetRound() { clearFx(); clearAbilities(); resetProps(); for (const a of G.actors) { a.objRoll = Math.random(); a.objOff = null; } spawnAll(false); sfx('spawn'); }
 G.onKill = (killer, victim, wkey, head) => {
   if (G.state === 'end') return;
-  if (killer && killer.isDrone) { killer = killer.owner; wkey = 'drone'; }
+  if (killer && killer.neutral) killer = null;
+  const fromStreak = !!(killer && killer.isDrone) || STREAKS.some(s => s.key === wkey);
+  if (killer && killer.isDrone) { wkey = killer.wkey || 'drone'; killer = killer.owner; }
   if (victim.isDrone) { victim.alive = false; victim.die && victim.die(); const i = G.actors.indexOf(victim); if (i >= 0) G.actors.splice(i, 1);
-    if (killer && killer !== victim.owner) { killer.score += 50; if (killer === player) popup('+50 DRONE NEERGEHAALD'); } addFeedText(`${victim.owner.name}'s drone neergeschoten`); return; }
+    if (killer && killer !== victim.owner) { killer.score += 50; if (killer === player) popup('+50 ' + (victim.label || 'drone').toUpperCase() + ' NEERGEHAALD'); } addFeedText(`${victim.owner.name}'s ${(victim.label || 'drone').toLowerCase()} neergeschoten`); return; }
   const def = G.match.def;
-  victim.deaths++; victim.alive = false; victim.respawnAt = G.time + (victim.isPlayer ? 3.4 : 3.8);
+  victim.deaths++; victim.alive = false; victim.deathAt = { x: victim.pos.x, z: victim.pos.z }; victim.respawnAt = G.time + (victim.isPlayer ? 3.4 : 3.8);
   if (victim.die) victim.die(killer);
   if (killer && killer !== victim) {
-    killer.kills++; killer.streak = (killer.streak || 0) + 1; killer.score += 100 + (head ? 25 : 0);
-    onKillCredit(killer);
+    killer.kills++; if (!fromStreak) killer.streak = (killer.streak || 0) + 1; killer.score += 100 + (head || wkey === 'melee' ? 25 : 0) + (wkey === 'takedown' ? 50 : 0);
+    if (!fromStreak) onKillCredit(killer);
   }
   def.onKill(killer, victim, wkey, head);
   for (const b of G.bots) if (b.target === victim) { b.target = null; b.mem.delete(victim); }
   addFeed(killer, victim, wkey, head);
-  if (killer === player && victim !== player) { sfx('kill'); popup(head ? '+125 HOOFDSCHOT' : '+100 UITGESCHAKELD'); if (player.streak >= 3) banner(`${player.streak} OP RIJ`, ''); }
+  if (killer === player && victim !== player && WEAPONS[wkey] && !['drone', 'turret', 'heli', 'gunship'].includes(wkey)) addWeaponXP(wkey, head ? 125 : 100, (t, sub) => setTimeout(() => banner(t, sub), 700));
+  if (killer && killer.isPlayer && victim !== killer && killer.perks && killer.perks.includes('aaseter')) dropAmmo(victim.pos);
+  trackKill(killer, victim, wkey);
+  if (killer === player && victim !== player) { sfx('kill'); popup(wkey === 'takedown' ? '+150 TAKEDOWN' : wkey === 'melee' ? '+125 MESKILL' : head ? '+125 HOOFDSCHOT' : '+100 UITGESCHAKELD'); if (player.streak >= 3) banner(`${player.streak} OP RIJ`, ''); }
   if (victim === player) { $('death').classList.add('show'); $('dkiller').textContent = killer && killer !== player ? killer.name : 'jezelf'; $('dkiller').style.color = killer && killer !== player ? TEAMS[killer.team].css : '#fff'; $('dgun').textContent = wkey ? itemName(wkey) : ''; }
   if (victim === player && def.noRespawn) $('respawn').textContent = 'Je kijkt mee tot de volgende ronde';
   def.check(G.match);
@@ -186,7 +202,7 @@ function updateMatch(dt) {
 }
 function endMatch(winTeam, why) {
   if (G.state === 'end') return;
-  const M = G.match; G.state = 'end'; M.over = true; unlock(); document.body.classList.remove('playing');
+  const M = G.match; G.state = 'end'; M.over = true; unlock(); document.body.classList.remove('playing'); clearEvents();
   const me = player.team, raw = winTeam !== undefined ? winTeam : M.score[0] === M.score[1] ? -1 : M.score[0] > M.score[1] ? 0 : 1;
   const win = raw === -1 ? -1 : raw === me ? 0 : 1;
   sfx(win === 0 ? 'win' : 'lose');
@@ -194,9 +210,9 @@ function endMatch(winTeam, why) {
   $('endTitle').className = win === 0 ? 'win' : win === 1 ? 'lose' : '';
   $('endScore').innerHTML = `<span style="color:${TEAMS[0].css}">${M.score[0]}</span> – <span style="color:${TEAMS[1].css}">${M.score[1]}</span>` + (why ? `<small style="display:block;font-size:15px;margin-top:6px">${why}</small>` : '');
   player.noReload = false; clearMarks(); $('obj').innerHTML = '';
-  $('endBoard').innerHTML = boardHTML();
-  const xp = Math.round(player.score / 4 + (win === 0 ? 250 : 100)); G.settings.xp = (G.settings.xp || 0) + xp; save();
-  $('endXp').textContent = `+${xp} XP`;
+  $('endBoard').innerHTML = boardHTML(); renderReport();
+  const xp = Math.round(player.score / 4 + (win === 0 ? 250 : 100)), lv = addPlayerXP(xp); save();
+  $('endXp').innerHTML = `+${xp} XP` + (lv.after > lv.before ? ` · <b style="color:var(--acc)">LEVEL ${lv.after}!</b>` + (lv.perks.length ? ` <small>Nieuwe perk: ${lv.perks.join(', ')}</small>` : '') : '');
   $('death').classList.remove('show');
   setTimeout(() => showPanel('end'), 900);
 }
@@ -223,6 +239,33 @@ function addFeed(k, v, wkey, head) {
   while (feedEl().children.length > 6) feedEl().lastChild.remove();
 }
 let popT = 0;
+// ---------------- rapport en aartsvijand ----------------
+function trackKill(killer, victim, wkey) {
+  const R = G.rep; if (!R) return;
+  if (killer === player && victim !== player) { R.wk[wkey] = (R.wk[wkey] || 0) + 1; R.kills.push({ x: victim.pos.x, z: victim.pos.z }); R.best = Math.max(R.best, player.streak || 0); }
+  if (victim === player) R.deaths.push({ x: player.pos.x, z: player.pos.z });
+  const bot = killer === player ? victim : victim === player ? killer : null;
+  if (!bot || !G.bots.includes(bot)) return;
+  const r = G.vs.get(bot) || { k: 0, d: 0 }; G.vs.set(bot, r);
+  if (victim === player) { r.k++;
+    if (!G.nemesis && r.k - r.d >= 3) { G.nemesis = bot; setTimeout(() => banner('👑 AARTSVIJAND', `${bot.name} heeft je ${r.k}× uitgeschakeld · wraak = +200`), 600); }
+  } else { r.d++;
+    if (bot === G.nemesis) { G.nemesis = null; r.k = 0; r.d = 0; player.score += 200; R.revenge++; setTimeout(() => { popup('+200 WRAAK OP JE AARTSVIJAND'); sfx('streak'); }, 350); }
+  }
+}
+function renderReport() {
+  const R = G.rep; if (!R) { $('endReport').innerHTML = ''; return; }
+  const acc = R.shots ? Math.round(R.hits / R.shots * 100) : 0, bw = Object.entries(R.wk).sort((a, b) => b[1] - a[1])[0];
+  const nem = [...G.vs.entries()].sort((a, b) => (b[1].k - b[1].d) - (a[1].k - a[1].d))[0];
+  const tile = (v, l) => `<div class="rt"><b>${v}</b><small>${l}</small></div>`;
+  $('endReport').innerHTML = `<div class="rtiles">${tile(acc + '%', 'Raak')}${tile(R.heads, 'Hoofdschoten')}${tile(Math.round(R.dmg), 'Schade')}${tile(R.best, 'Langste reeks')}${tile(bw ? itemName(bw[0]) + ' · ' + bw[1] : '—', 'Beste wapen')}${tile(R.bangs, 'Door muren')}${nem && nem[1].k >= 2 ? tile(nem[0].name + ' · ' + nem[1].k + '×', 'Aartsvijand') : ''}${R.revenge ? tile(R.revenge, 'Wraak') : ''}</div><canvas id="repMap" width="230" height="230"></canvas>`;
+  const c = $('repMap'), g = c.getContext('2d'), b = W.bounds, src = miniBase.c, sc = Math.min(c.width / src.width, c.height / src.height), ox = (c.width - src.width * sc) / 2, oy = (c.height - src.height * sc) / 2;
+  g.fillStyle = 'rgba(8,12,18,0.85)'; g.fillRect(0, 0, c.width, c.height); g.drawImage(src, ox, oy, src.width * sc, src.height * sc);
+  const P = p => [ox + (p.x - b.x0) * miniBase.S * sc, oy + (p.z - b.z0) * miniBase.S * sc];
+  for (const k of R.kills) { const [x, y] = P(k); g.fillStyle = '#5dff8a'; g.beginPath(); g.arc(x, y, 3.2, 0, 7); g.fill(); }
+  for (const d of R.deaths) { const [x, y] = P(d); g.strokeStyle = '#ff4a3a'; g.lineWidth = 2.2; g.beginPath(); g.moveTo(x - 4, y - 4); g.lineTo(x + 4, y + 4); g.moveTo(x + 4, y - 4); g.lineTo(x - 4, y + 4); g.stroke(); }
+  g.fillStyle = '#cfd8e2'; g.font = '11px system-ui'; g.fillText('● kills   ✕ doodgegaan', 8, c.height - 8);
+}
 function popup(t) { const p = $('popup'); p.textContent = t; p.classList.remove('show'); void p.offsetWidth; p.classList.add('show'); }
 function banner(a, b) { const e = $('banner'); e.innerHTML = `<b>${a}</b>${b ? `<span>${b}</span>` : ''}`; e.classList.remove('show'); void e.offsetWidth; e.classList.add('show'); }
 G.onHitMarker = (head, kill) => {
@@ -265,7 +308,7 @@ function drawMinimap() {
   ctx.drawImage(miniBase.c, 0, 0);
   for (const a of G.actors) {
     if (!a.alive || a === player) continue;
-    const enemy = a.team !== player.team; if (enemy && !(G.time - (a.lastShot || -9) < 1.6) && !(G.scan && G.scan[player.team] > G.time) && !(a.pingUntil > G.time) && !ultActive(player) ) continue;
+    const enemy = a.team !== player.team; if (enemy && !(G.time - (a.lastShot || -9) < (player.perk('spotter') ? 4 : 1.6) && !a.quiet) && !(G.scan && G.scan[player.team] > G.time && !(a.perks && a.perks.includes('spook'))) && !(a.pingUntil > G.time) && !ultActive(player) ) continue;
     ctx.fillStyle = enemy ? '#ff5a3a' : TEAMS[a.team].css; ctx.beginPath(); ctx.arc((a.pos.x - b.x0) * S, (a.pos.z - b.z0) * S, 5 / zoom * 2, 0, Math.PI * 2); ctx.fill();
   }
   // doelen van de spelmodus
@@ -278,7 +321,16 @@ function drawMinimap() {
   ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(w / 2, w / 2, w / 2 - 3, 0, Math.PI * 2); ctx.stroke();
 }
 const tagEls = new Map(); const pv = new V3();
+function updateAware() {
+  let el = $('aware'); if (!el) { el = document.createElement('div'); el.id = 'aware'; el.className = 'aware'; $('dmgs').appendChild(el); }
+  let best = null, bd = 1e9;
+  if (player.alive && player.perk('bewust')) for (const b of G.bots) if (b.alive && b.team !== player.team && b.target === player && b.seen) { const d = b.pos.distanceTo(player.pos); if (d < bd) { bd = d; best = b; } }
+  if (!best) { setS(el, 'display', 'none'); return; }
+  const ang = Math.atan2(-(best.pos.x - player.pos.x), -(best.pos.z - player.pos.z)) - player.yaw;
+  setS(el, 'display', 'block'); el.style.transform = `translate(-50%,-50%) rotate(${(-ang).toFixed(2)}rad)`;
+}
 function updateHUD() {
+  updateAware();
   const M = G.match, P = player, S = P.slot, Wp = P.W;
   setT($('sA'), M.score[0]); setT($('sB'), M.score[1]);
   setS($('bA'), 'width', (M.score[0] / M.limit * 100) + '%'); setS($('bB'), 'width', (M.score[1] / M.limit * 100) + '%');
@@ -287,7 +339,7 @@ function updateHUD() {
   $('amag').classList.toggle('low', S.mag <= Wp.mag * 0.25);
   setS($('hpb'), 'width', P.hp + '%'); setS($('shb'), 'width', Math.round(P.shield / SHIELD * 100) + '%');
   setS($('vig'), 'opacity', P.alive ? clamp((70 - P.hp) / 60, 0, 0.85) : 0);
-  const hint = P.alive && P.reloadT < 0 && S.mag <= Wp.mag * 0.25 ? (S.reserve > 0 ? 'HERLADEN' : 'GEEN MUNITIE') : '';
+  const hint = P.alive && P.travHint ? P.travHint : P.alive && P.reloadT < 0 && S.mag <= Wp.mag * 0.25 ? (S.reserve > 0 ? 'HERLADEN' : 'GEEN MUNITIE') : '';
   setT($('hint'), hint);
   // dynamisch richtkruis: opening volgt de spreiding
   const spr = lerp(Wp.spread[0], Wp.spread[1], P.adsK) * (Math.hypot(P.vel.x, P.vel.z) > 1 ? 1.35 : 1) * (P.onGround ? 1 : 2.2) + P.bloom;
@@ -297,9 +349,10 @@ function updateHUD() {
   // namen boven teamgenoten
   for (const a of G.bots) {
     let el = tagEls.get(a); if (!el) { el = document.createElement('div'); el.className = 'tag'; $('tags').appendChild(el); tagEls.set(a, el); }
-    const show = a.alive && a.team === player.team;
+    const nem = a === G.nemesis && a.alive && player.alive && a.pos.distanceTo(player.pos) < 45 && W.los(cam.position, pv.set(a.pos.x, a.pos.y + 1.6, a.pos.z));
+    const show = a.alive && (a.team === player.team || nem);
     if (show) { pv.set(a.pos.x, a.pos.y + 2.05, a.pos.z).project(cam); if (pv.z > 1) { setS(el, 'display', 'none'); continue; }
-      setS(el, 'display', 'block'); setT(el, a.name); setS(el, 'color', TEAMS[a.team].css); setS(el, 'transform', `translate(${(pv.x + 1) / 2 * innerWidth}px,${(1 - pv.y) / 2 * innerHeight}px) translate(-50%,-100%)`); }
+      setS(el, 'display', 'block'); setT(el, nem ? '👑 ' + a.name : a.name); setS(el, 'color', nem ? '#ffd24a' : TEAMS[a.team].css); setS(el, 'transform', `translate(${(pv.x + 1) / 2 * innerWidth}px,${(1 - pv.y) / 2 * innerHeight}px) translate(-50%,-100%)`); }
     else setS(el, 'display', 'none');
   }
   if (++miniT % 3 === 0) drawMinimap();
@@ -333,7 +386,7 @@ function updateAbilityHUD() {
   setT($('ultIc'), ch.icon); setT($('ultPct'), act ? Math.ceil(k.ultUntil - G.time) + 's' : k.ult >= 1 ? 'KLAAR' : Math.floor(k.ult * 100) + '%');
   // killstreaks
   let h = `<div class="ksn">${k.streak} OP RIJ</div>`;
-  for (const st of STREAKS) { const ready = k.streaks.includes(st.key); h += `<div class="ks ${ready ? 'ready' : ''} ${k.earned.has(st.key) && !ready ? 'used' : ''}"><b>${st.icon}</b><span>${st.name}</span><i>${st.kills}</i></div>`; }
+  for (const st of STREAKS.filter(s => (player.streakSet || chosenStreaks()).includes(s.key))) { const ready = k.streaks.includes(st.key); h += `<div class="ks ${ready ? 'ready' : ''} ${k.earned.has(st.key) && !ready ? 'used' : ''}"><b>${st.icon}</b><span>${st.name}</span><i>${streakCost(player, st)}</i></div>`; }
   if (h !== updateAbilityHUD.last) { $('streaks').innerHTML = h; updateAbilityHUD.last = h; }
   // schermeffecten
   const t = G.time;
@@ -346,11 +399,13 @@ function updateAbilityHUD() {
 }
 G.onUltReady = () => popup(`${CHARS[player.kit.char].ult.toUpperCase()} KLAAR`);
 G.onUlt = c => banner(CHARS[c].ult.toUpperCase(), CHARS[c].ultDesc);
+G.onEvent = (t, sub) => { banner(t, sub); sfx('streak'); };
+G.onWallbang = () => { if (G.rep) G.rep.bangs++; };
 G.onStreakEarned = s => banner(s.name.toUpperCase() + ' BESCHIKBAAR', I.mode === 'pad' ? `Druk op ${PAD_NAMES[G.settings.padMap.streak]} om te gebruiken` : isTouch ? 'Tik op de killstreak-knop' : 'Druk op X om te gebruiken');
 G.onStreakUsed = (a, name) => { if (a.team === player.team) banner(a === player ? name.toUpperCase() : `${a.name}: ${name}`, ''); else banner(`VIJAND: ${name.toUpperCase()}`, name === 'Luchtaanval' ? 'Zoek dekking!' : ''); };
 G.onAirstrike = () => {};
 G.onFlashed = () => {}; G.onStunned = () => popup('VERDOOFD');
-G.onHealed = () => popup('+60 GENEZEN'); G.onStim = () => popup('STIM');
+G.onHealed = () => popup('+60 GENEZEN'); G.onPickup = () => popup('MUNITIE OPGEPAKT'); G.onStim = () => popup('STIM');
 G.onStuck = () => banner('JE ZIT VAST AAN EEN GRANAAT!', '');
 
 // ---------------- menu's ----------------
@@ -358,8 +413,8 @@ let panel = null, focusI = 0;
 function showPanel(id) {
   for (const p of document.querySelectorAll('.panel')) p.classList.toggle('show', p.id === id);
   panel = id; focusI = 0; document.body.classList.toggle('inmenu', !!id);
-  if (id === 'loadout') renderLoadout(); if (id === 'settings') renderSettings(); if (id === 'chars') renderChars(); if (id === 'padmap') renderPadMap(); if (id === 'setup') renderSetup();
-  if (id === 'menu') { $('playSub').textContent = `${(MODES[G.settings.mode] || MODES.tdm).name} · ${(MAPS[G.settings.map] || MAPS.nexus).name}`; $('xpv').textContent = `${G.settings.xp || 0} XP`; const c = CHARS[G.settings.char]; $('charSub').textContent = `${c.name} · ${c.role} · ${TACS[G.settings.tac].name} + ${LETHS[G.settings.leth].name}`; }
+  if (id === 'loadout') renderLoadout(); if (id === 'settings') renderSettings(); if (id === 'chars') renderChars(); if (id === 'padmap') renderPadMap(); if (id === 'gunsmith') renderGunsmith(); if (id === 'setup') renderSetup();
+  if (id === 'menu') { $('playSub').textContent = `${(MODES[G.settings.mode] || MODES.tdm).name} · ${(MAPS[G.settings.map] || MAPS.nexus).name}`; $('xpv').textContent = `Level ${myLevel()} · ${G.settings.xp || 0} XP`; const c = CHARS[G.settings.char]; $('charSub').textContent = `${c.name} · ${c.role} · ${TACS[G.settings.tac].name} + ${LETHS[G.settings.leth].name}`; }
   setFocus();
 }
 function focusables() { return panel ? [...$(panel).querySelectorAll('.btn')] : []; }
@@ -380,13 +435,15 @@ let backTo = 'menu';
 const actions = {
   play: () => startMatch(),
   setup: () => { backTo = panel; showPanel('setup'); const f = focusables(); focusI = Math.max(0, f.findIndex(e => e.dataset.a === 'play')); setFocus(); },
-  loadout: () => { backTo = panel; showPanel('loadout'); },
+  loadout: () => { if (panel !== 'gunsmith') backTo = panel; showPanel('loadout'); },
+  gsP: () => { gsKey = G.settings.primary; showPanel('gunsmith'); },
+  gsS: () => { gsKey = G.settings.secondary; showPanel('gunsmith'); },
   chars: () => { backTo = panel; showPanel('chars'); },
   settings: () => { if (panel !== 'padmap') backTo = panel; I.capture = null; showPanel('settings'); },
   padmap: () => showPanel('padmap'),
   back: () => showPanel(backTo === 'pause' && G.state === 'paused' ? 'pause' : 'menu'),
   resume: () => resume(),
-  quit: () => { clearMarks(); clearAbilities(); player.noReload = false; $('obj').innerHTML = ''; G.state = 'menu'; for (const b of G.bots) { b.alive = false; b.S.root.visible = false; } player.alive = false; $('death').classList.remove('show'); document.body.classList.remove('playing'); showPanel('menu'); },
+  quit: () => { clearEvents(); clearMarks(); clearAbilities(); player.noReload = false; $('obj').innerHTML = ''; G.state = 'menu'; for (const b of G.bots) { b.alive = false; b.S.root.visible = false; } player.alive = false; $('death').classList.remove('show'); document.body.classList.remove('playing'); showPanel('menu'); },
   again: () => startMatch(),
   menu: () => actions.quit(),
   fullscreen: () => { const d = document.documentElement; try { (d.requestFullscreen || d.webkitRequestFullscreen).call(d); } catch (e) {} },
@@ -406,20 +463,56 @@ function renderChars() {
     <div class="ab"><em>PASSIEF</em>${c.passive}</div><div class="ab"><em>ULTIMATE · ${c.ult}</em>${c.ultDesc}</div></div>`).join('');
   for (const c of $('chars').querySelectorAll('.char')) c.onclick = () => { G.settings.char = c.dataset.c; save(); sfx('swap'); const f = focusI; renderChars(); focusI = f; setFocus(); };
 }
+const wstat = W => [['Schade', W.dmg * (W.pellets || 1) / 70, Math.round(W.dmg) + (W.pellets ? '×' + W.pellets : '')], ['Vuursnelheid', (1 / W.rate) / 20, Math.round(60 / W.rate)], ['Bereik', W.range[1] / 120, Math.round(W.range[1]) + 'm'],
+  ['Wendbaarheid', (W.move - 0.82) / 0.26, Math.round(W.move * 100)], ['Richtsnelheid', (0.56 - W.adsTime) / 0.44, Math.round(W.adsTime * 1000) + 'ms'], ['Controle', 1 - W.rec[0] / 4.6, ''], ['Magazijn', W.mag / 75, W.mag]];
+function attLine(k) { const a = chosenAtt(k), n = Object.entries(a).map(([s, id]) => ATT[s].list[id].name); return n.length ? n.join(' · ') : 'geen attachments'; }
 function renderLoadout() {
-  const stat = (k) => { const w = WEAPONS[k]; return [['Schade', w.dmg / 35], ['Vuursnelheid', (1 / w.rate) / 15], ['Bereik', w.range[1] / 80], ['Wendbaarheid', (w.move - 0.85) / 0.25], ['Controle', 1 - w.rec[0] / 1.6]]; };
-  const card = (k, slot) => `<div class="btn card ${G.settings[slot] === k ? 'sel' : ''}" data-w="${k}" data-slot="${slot}"><b>${WEAPONS[k].name}</b><small>${WEAPONS[k].cls}</small>${stat(k).map(([n, v]) => `<div class="st"><span>${n}</span><i style="width:${Math.round(clamp(v, 0.05, 1) * 100)}%"></i></div>`).join('')}</div>`;
+  const S = G.settings, lv = myLevel();
+  $('lvlTag').textContent = `LEVEL ${lv}` + (S.unlockAll ? ' · ALLES VRIJ' : '');
+  const card = (k, slot) => { const W = WEAPONS[k], l = weaponLevel(k);
+    return `<div class="btn card ${S[slot] === k ? 'sel' : ''}" data-w="${k}" data-slot="${slot}"><b>${W.name}</b><small>${W.cls}</small>${W.noAtt ? '' : `<span class="lv">WAPENLEVEL ${l}</span>`}${wstat(W).slice(0, 5).map(([n, v]) => `<div class="st"><span>${n}</span><i style="width:${Math.round(clamp(v, 0.05, 1) * 100)}%"></i></div>`).join('')}</div>`; };
   $('loadPri').innerHTML = PRIMARIES.map(k => card(k, 'primary')).join('');
   $('loadSec').innerHTML = SECONDARIES.map(k => card(k, 'secondary')).join('');
-  const eq = (defs, slot) => Object.entries(defs).map(([k, d]) => `<div class="btn card eqc ${G.settings[slot] === k ? 'sel' : ''}" data-w="${k}" data-slot="${slot}"><b><span class="ico">${d.icon}</span> ${d.name}</b><small>${d.desc}</small><small class="rg">Oplaadtijd ${d.regen} s</small></div>`).join('');
+  $('gsP').innerHTML = `⚙ ${WEAPONS[S.primary].name} AANPASSEN<small>${attLine(S.primary)}</small>`;
+  const sec = WEAPONS[S.secondary]; $('gsS').style.display = sec.noAtt ? 'none' : ''; $('gsS').innerHTML = `⚙ ${sec.name} AANPASSEN<small>${attLine(S.secondary)}</small>`;
+  const perks = chosenPerks();
+  $('loadPerks').innerHTML = PERK_SLOTS.map((nm, i) => `<div class="perkrow"><div class="hint2">PERK ${i + 1} · ${nm.toUpperCase()}</div><div class="cards">` +
+    Object.entries(PERKS).filter(([, p]) => p.slot === i).map(([id, p]) => { const ok = perkUnlocked(id);
+      return `<div class="btn card eqc ${perks[i] === id ? 'sel' : ''} ${ok ? '' : 'lock'}" data-perk="${id}"><b><span class="ico">${p.icon}</span> ${p.name}</b><small>${p.desc}</small>${ok ? '' : `<span class="lv">LEVEL ${p.lvl}</span>`}</div>`; }).join('') + '</div></div>').join('');
+  const ks = chosenStreaks();
+  $('loadStreak').innerHTML = STREAKS.map(k => `<div class="btn card eqc ${ks.includes(k.key) ? 'sel' : ''}" data-ks="${k.key}"><b><span class="ico">${k.icon}</span> ${k.name}</b><small>${k.desc}</small><small class="rg">${k.kills} kills</small></div>`).join('');
+  const eq = (defs, slot) => Object.entries(defs).map(([k, d]) => `<div class="btn card eqc ${S[slot] === k ? 'sel' : ''}" data-w="${k}" data-slot="${slot}"><b><span class="ico">${d.icon}</span> ${d.name}</b><small>${d.desc}</small><small class="rg">Oplaadtijd ${d.regen} s</small></div>`).join('');
   $('loadTac').innerHTML = eq(TACS, 'tac'); $('loadLeth').innerHTML = eq(LETHS, 'leth');
-  for (const c of $('loadout').querySelectorAll('.card')) c.onclick = () => { G.settings[c.dataset.slot] = c.dataset.w; save(); sfx('swap'); const f = focusI; renderLoadout(); focusI = f; setFocus(); };
+  const re = () => { save(); sfx('swap'); const f = focusI; renderLoadout(); focusI = f; setFocus(); };
+  for (const c of $('loadout').querySelectorAll('[data-slot]')) c.onclick = () => { S[c.dataset.slot] = c.dataset.w; re(); };
+  for (const c of $('loadout').querySelectorAll('[data-perk]')) c.onclick = () => { const id = c.dataset.perk; if (!perkUnlocked(id)) { sfx('empty'); return; } const p = chosenPerks(); p[PERKS[id].slot] = id; S.perks = p; re(); };
+  for (const c of $('loadout').querySelectorAll('[data-ks]')) c.onclick = () => { let k = chosenStreaks(); const id = c.dataset.ks;
+    if (k.includes(id)) { if (k.length <= 1) return; k = k.filter(x => x !== id); } else { k.push(id); if (k.length > 3) k.shift(); } S.streaks = k; re(); };
+}
+function chosenStreaks() { const k = (G.settings.streaks || ['scan', 'mortar', 'napalm']).filter(x => STREAKS.some(s => s.key === x)); return k.length ? k.slice(0, 3) : STREAKS.slice(0, 3).map(s => s.key); }
+let gsKey = 'm4';
+function renderGunsmith() {
+  const S = G.settings, k = gsKey, B = WEAPONS[k], l = weaponLevel(k), x = wxp(k);
+  S.att = S.att || {}; const cur = S.att[k] = S.att[k] || {};
+  $('gsTitle').textContent = `${B.name} AANPASSEN`;
+  const prog = l >= WMAX ? 1 : (x - wxpFor(l)) / (wxpFor(l + 1) - wxpFor(l));
+  $('gsLvl').innerHTML = `WAPENLEVEL ${l}${l >= WMAX ? ' (max)' : ` · ${x - wxpFor(l)} / ${wxpFor(l + 1) - wxpFor(l)} XP tot level ${l + 1}`}${S.unlockAll ? ' · alles vrijgespeeld' : ''}<div class="bar"><i style="width:${Math.round(prog * 100)}%"></i></div>`;
+  const base = wstat(B), now = wstat(wstats(k, chosenAtt(k)));
+  $('gsStats').innerHTML = base.map(([n, v], i) => { const v2 = now[i][1], a = clamp(Math.min(v, v2), 0.03, 1), b = clamp(Math.max(v, v2), 0.03, 1);
+    return `<div class="st"><span>${n}</span><div class="bw"><i style="width:${Math.round(a * 100)}%;background:var(--blue)"></i>${Math.abs(v2 - v) > 0.004 ? `<i class="${v2 > v ? 'up' : 'dn'}" style="left:${Math.round(a * 100)}%;width:${Math.round((b - a) * 100)}%"></i>` : ''}</div><em>${now[i][2]}</em></div>`; }).join('');
+  $('gsSlots').innerHTML = slotsFor(k).map(sl => `<div class="slotrow"><div class="hint2">${ATT[sl].name.toUpperCase()}</div><div class="cards">` +
+    `<div class="btn card ${!cur[sl] ? 'sel' : ''}" data-sl="${sl}" data-id=""><b>Geen</b><small>Standaard</small></div>` +
+    Object.entries(ATT[sl].list).map(([id, a]) => { const ok = attUnlocked(k, id);
+      return `<div class="btn card ${cur[sl] === id && ok ? 'sel' : ''} ${ok ? '' : 'lock'}" data-sl="${sl}" data-id="${id}"><b>${a.name}</b><small>${a.desc}</small>${ok ? '' : `<span class="lv">WAPENLEVEL ${attUnlockLevel(id)}</span>`}</div>`; }).join('') + '</div></div>').join('');
+  for (const c of $('gsSlots').querySelectorAll('[data-sl]')) c.onclick = () => { const id = c.dataset.id; if (id && !attUnlocked(k, id)) { sfx('empty'); return; }
+    if (id) cur[c.dataset.sl] = id; else delete cur[c.dataset.sl]; save(); sfx('swap'); const f = focusI; renderGunsmith(); focusI = f; setFocus(); };
 }
 const OPTS = [
   ['sens', 'Muisgevoeligheid', 'range', 0.2, 3, 0.1], ['padSens', 'Controller-gevoeligheid', 'range', 0.3, 2.5, 0.1], ['touchSens', 'Touch-gevoeligheid', 'range', 0.3, 2.5, 0.1],
   ['adsSens', 'Gevoeligheid bij richten', 'range', 0.4, 1.3, 0.05], ['fov', 'Gezichtsveld (FOV)', 'range', 65, 105, 1],
   ['assist', 'Richthulp (controller/touch)', 'bool'], ['invertY', 'Y-as omkeren', 'bool'], ['sound', 'Geluid', 'bool'],
   ['gfx', 'Graphics', 'list', ['laag', 'normaal', 'hoog']], ['diff', 'Moeilijkheid bots', 'list', ['easy', 'normal', 'hard']],
+  ['events', 'Kaart-events (alarm, storm, stroomstoring, kraan)', 'bool'], ['unlockAll', 'Alles vrijgespeeld (om te testen)', 'bool'],
 ];
 const LBL = { easy: 'Makkelijk', normal: 'Normaal', hard: 'Moeilijk', laag: 'Laag', normaal: 'Normaal', hoog: 'Hoog' };
 function adjust(k, d) {
@@ -470,7 +563,7 @@ function frame() {
     for (const a of G.actors) if (a.alive && a.kit) updateKit(a, dt);
     player.update(dt);
     for (const b of G.bots) b.update(dt);
-    updateAbilities(dt); updateGlow();
+    updateAbilities(dt); updateGlow(); updateEvents(dt);
     updateMatch(dt);
     if (G.state === 'play') { updateHUD(); updateAbilityHUD(); }
   } else if (G.state === 'menu' || G.state === 'end' || G.state === 'loading') {
@@ -482,7 +575,7 @@ function frame() {
   if (W.reactorGlow) W.reactorGlow.rotation && (W.reactorGlow.rotation.y += dt * 0.6);
   updateFx(G.state === 'paused' ? 0 : dt);
   renderer.clear(); renderer.render(scene, cam);
-  if ((G.state === 'play' || G.state === 'paused') && player.alive) { renderer.clearDepth(); renderer.render(player.vmScene, player.vmCam); }
+  if ((G.state === 'play' || G.state === 'paused') && player.alive && !G.ctrl) { renderer.clearDepth(); renderer.render(player.vmScene, player.vmCam); }
 }
 window.addEventListener('error', e => { const d = $('err'); if (d) { d.textContent = 'Fout: ' + e.message; d.style.display = 'block'; } });
 // Foutmelding op het laadscherm tonen in plaats van eeuwig te blijven hangen
@@ -501,4 +594,4 @@ boot().then(() => { bootDone = true; }, e => showBootError((e && e.message) || S
 import * as PM from './player.js';
 import * as AB from './abilities.js';
 window.__bf = { G, actions, I, PM, THREE, AB, get renderer() { return renderer; }, get scene() { return scene; } };
-window.__bf.sim = (n, dt = 1 / 30) => { for (let i = 0; i < n && G.state === 'play'; i++) { G.time += dt; for (const a of G.actors) if (a.alive && a.kit) updateKit(a, dt); player.update(dt); for (const b of G.bots) b.update(dt); updateAbilities(dt); updateMatch(dt); updateFx(dt); } };
+window.__bf.sim = (n, dt = 1 / 30) => { for (let i = 0; i < n && G.state === 'play'; i++) { G.time += dt; for (const a of G.actors) if (a.alive && a.kit) updateKit(a, dt); player.update(dt); for (const b of G.bots) b.update(dt); updateAbilities(dt); updateEvents(dt); updateMatch(dt); updateFx(dt); } };

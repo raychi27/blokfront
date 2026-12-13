@@ -56,6 +56,7 @@ function makeTextures() {
 // ---------------- botsingswereld ----------------
 export class World {
   constructor() {
+    this.glass = []; this.barrels = []; this.ladders = []; this.zips = [];
     this.boxes = []; this.cell = 4; this.grid = new Map();
     this.geo = new Map(); // materiaal -> geometrieën
     this.mats = {};
@@ -84,6 +85,8 @@ export class World {
   box(x0, y0, z0, x1, y1, z1, mat, o = {}) {
     const b = { x0: Math.min(x0, x1), x1: Math.max(x0, x1), y0: Math.min(y0, y1), y1: Math.max(y0, y1), z0: Math.min(z0, z1), z1: Math.max(z0, z1),
       solid: o.solid !== false, shoot: o.shoot !== false, floor: !!o.floor, surf: o.surf || 'metal', stair: !!o.stair };
+    // dunne houten en gipsmuren: kogels gaan erdoorheen (beton en metaal niet)
+    if ((b.surf === 'wood' || b.surf === 'plaster') && Math.min(b.x1 - b.x0, b.z1 - b.z0) <= 0.45 && b.y1 - b.y0 > 0.5) b.pen = b.surf === 'wood' ? 0.7 : 0.55;
     if (o.col !== false) this.add(b);
     if (mat) this.pushGeo(mat, b, o.uv || 2, o.faces);
     return b;
@@ -135,7 +138,7 @@ export class World {
   clearAt(x, y0, y1, z, r) { const bs = this.query(x - r, z - r, x + r, z + r, this._q4 || (this._q4 = [])); for (const b of bs) if (b.solid && b.y0 < y1 && b.y1 > y0 && x + r > b.x0 && x - r < b.x1 && z + r > b.z0 && z - r < b.z1) return false; return true; }
 
   // straal tegen dozen (slab-methode), loopt door de grid-cellen langs de straal
-  ray(o, d, max, shootOnly = true) {
+  ray(o, d, max, shootOnly = true, seeGlass = false) {
     let best = max, bb = null, axis = 0;
     const x1 = o.x + d.x * max, z1 = o.z + d.z * max;
     const steps = Math.ceil(max / this.cell) + 1, seen = this._rs || (this._rs = new Set()); seen.clear();
@@ -145,7 +148,7 @@ export class World {
       for (let ox = -1; ox <= 1; ox++) for (let oz = -1; oz <= 1; oz++) {
         const a = this.grid.get(this.key(Math.floor(px / this.cell) + ox, Math.floor(pz / this.cell) + oz)); if (!a) continue;
         for (const b of a) {
-          if (seen.has(b.id)) continue; seen.add(b.id); if (shootOnly && !b.shoot) continue;
+          if (seen.has(b.id)) continue; seen.add(b.id); if (shootOnly && !b.shoot) continue; if (seeGlass && b.glass) continue;
           let tmin = 0, tmax = best, ax = -1;
           for (let i = 0; i < 3; i++) {
             const oo = i === 0 ? o.x : i === 1 ? o.y : o.z, dd = i === 0 ? d.x : i === 1 ? d.y : d.z;
@@ -162,7 +165,7 @@ export class World {
     const n = new V3(); if (axis >= 0) n.setComponent(axis, -Math.sign(axis === 0 ? d.x : axis === 1 ? d.y : d.z));
     return { t: best, box: bb, normal: n, point: new V3(o.x + d.x * best, o.y + d.y * best, o.z + d.z * best) };
   }
-  los(a, b) { const d = new V3().subVectors(b, a), L = d.length(); if (L < 0.01) return true; d.divideScalar(L); return !this.ray(a, d, L - 0.05); }
+  los(a, b) { const d = new V3().subVectors(b, a), L = d.length(); if (L < 0.01) return true; d.divideScalar(L); return !this.ray(a, d, L - 0.05, true, true); }
 }
 
 // ---------------- bouwstenen voor alle maps ----------------
@@ -202,6 +205,7 @@ function materials() {
     brick: std({ map: TEX.brick, roughness: 0.85, metalness: 0 }),
     carpet: std({ map: TEX.carpet, roughness: 0.95, metalness: 0 }),
     plaster: std({ map: TEX.plaster, roughness: 0.9, metalness: 0 }),
+    drywall: std({ map: TEX.plaster, color: '#c9d3de', roughness: 0.8, metalness: 0.05 }),
     asphalt: std({ map: TEX.asphalt, roughness: 0.9, metalness: 0 }),
     hull: std({ color: '#7a2a22', roughness: 0.6, metalness: 0.4 }),
     navy: std({ color: '#26364a', roughness: 0.55, metalness: 0.4 }),
@@ -214,13 +218,47 @@ function materials() {
 }
 function mapKit(W, root) {
   const M = materials(); W.mats = M;
-  const box = (x0, y0, z0, x1, y1, z1, mat, o) => W.box(x0, y0, z0, x1, y1, z1, mat, o);
+  const SURFS = new Map([[M.wood, 'wood'], [M.plaster, 'plaster'], [M.drywall, 'plaster'], [M.concrete, 'concrete'], [M.brick, 'concrete'], [M.snow, 'dust'], [M.dust, 'dust']]);
+  const box = (x0, y0, z0, x1, y1, z1, mat, o = {}) => { if (!o.surf && SURFS.has(mat)) o = Object.assign({}, o, { surf: SURFS.get(mat) }); return W.box(x0, y0, z0, x1, y1, z1, mat, o); };
+  // glasruit met eigen mesh (kan kapot)
+  const glassMat = M.glass.clone(); glassMat.opacity = 0.28;
+  function pane(x0, y0, z0, x1, y1, z1) {
+    const b = W.box(x0, y0, z0, x1, y1, z1, null, { surf: 'glass' }); b.glass = true;
+    const m = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0), glassMat); m.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2); root.add(m);
+    W.glass.push({ box: b, mesh: m }); b.glassRef = W.glass[W.glass.length - 1]; return b;
+  }
+  // rood explosief vat
+  const barrelMat = new THREE.MeshStandardMaterial({ color: '#b3261e', roughness: 0.45, metalness: 0.5 }), bandMat = M.trim;
+  function barrel(x, z, y = 0) {
+    const g = new THREE.Group(); const c = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 1.0, 14), barrelMat); c.position.y = 0.5; g.add(c);
+    for (const yy of [0.18, 0.82]) { const r = new THREE.Mesh(new THREE.TorusGeometry(0.345, 0.025, 4, 16), bandMat); r.rotation.x = Math.PI / 2; r.position.y = yy; g.add(r); }
+    const s = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.12, 0.02), M.yellow); s.position.set(0, 0.55, 0.345); g.add(s);
+    g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } }); g.position.set(x, y, z); root.add(g);
+    const b = W.box(x - 0.3, y, z - 0.3, x + 0.3, y + 1.0, z + 0.3, null, { surf: 'metal' });
+    const br = { box: b, mesh: g, pos: new V3(x, y + 0.5, z), hp: 30, alive: true }; b.barrel = br; W.barrels.push(br); return br;
+  }
+  // ladder tegen een muur: voet (x,z), van y0 naar y1, n = richting van de muur af ('x+','x-','z+','z-'), dak = punt bovenop
+  function ladder(x, z, y0, y1, n, top) {
+    const nx = n === 'x+' ? 1 : n === 'x-' ? -1 : 0, nz = n === 'z+' ? 1 : n === 'z-' ? -1 : 0, sx = nz ? 1 : 0, sz = nx ? 1 : 0;
+    for (const s of [-0.28, 0.28]) box(x + sx * s - 0.035, y0, z + sz * s - 0.035, x + sx * s + 0.035, y1 + 1.0, z + sz * s + 0.035, M.yellow, { col: false });
+    const ex = sx * 0.3 + sz * 0.025, ez = sz * 0.3 + sx * 0.025;
+    for (let y = y0 + 0.3; y < y1 + 0.9; y += 0.32) box(x - ex, y, z - ez, x + ex, y + 0.04, z + ez, M.trim, { col: false });
+    W.ladders.push({ x, z, y0, y1, nx, nz, top: new V3(top[0], y1, top[1]) });
+  }
+  // zipline tussen twee hoge punten (kabel op a/b, je hangt eronder)
+  function zip(ax, ay, az, bx, by, bz) {
+    const a = new V3(ax, ay, az), b = new V3(bx, by, bz), d = b.clone().sub(a), L = d.length();
+    const cab = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, L, 5), M.trim); cab.position.copy(a).add(b).multiplyScalar(0.5); cab.quaternion.setFromUnitVectors(new V3(0, 1, 0), d.clone().normalize()); root.add(cab);
+    for (const p of [a, b]) { box(p.x - 0.09, p.y - 3.1, p.z - 0.09, p.x + 0.09, p.y + 0.25, p.z + 0.09, M.dark, { col: false }); box(p.x - 0.2, p.y - 0.12, p.z - 0.2, p.x + 0.2, p.y + 0.12, p.z + 0.2, M.yellow, { col: false }); }
+    W.zips.push({ a, b, L });
+  }
   const floor = (x0, z0, x1, z1, y, mat, o = {}) => box(x0, y - (o.th || 0.4), z0, x1, y, z1, mat, Object.assign({ floor: true, surf: mat === M.dust || mat === M.snow ? 'dust' : 'metal' }, o));
   // muur langs x of z met openingen [pos, breedte, onder, boven]
   function wall(ax, az, bx, bz, y0, y1, th, mat, ops = [], frame = true) {
     const hz = az === bz, L = hz ? bx - ax : bz - az; let cur = 0;
     const seg = (s0, s1, a, b) => { if (s1 - s0 < 0.02 || b - a < 0.02) return; if (hz) box(ax + s0, a, az - th / 2, ax + s1, b, az + th / 2, mat); else box(ax - th / 2, a, az + s0, ax + th / 2, b, az + s1, mat); };
-    for (const [p, w, lo, hi] of ops.slice().sort((a, b) => a[0] - b[0])) { const s0 = p - w / 2 - (hz ? ax : az), s1 = s0 + w; seg(cur, s0, y0, y1); seg(s0, s1, y0, lo); seg(s0, s1, hi, y1); cur = s1;
+    for (const [p, w, lo, hi, g] of ops.slice().sort((a, b) => a[0] - b[0])) { const s0 = p - w / 2 - (hz ? ax : az), s1 = s0 + w; seg(cur, s0, y0, y1); seg(s0, s1, y0, lo); seg(s0, s1, hi, y1); cur = s1;
+      if (g) { if (hz) pane(ax + s0, lo, az - 0.04, ax + s1, hi, az + 0.04); else pane(ax - 0.04, lo, az + s0, ax + 0.04, hi, az + s1); }
       if (!frame) continue;
       if (hz) { box(ax + s0 - 0.12, lo, az - th / 2 - 0.05, ax + s0, hi, az + th / 2 + 0.05, M.trim, { col: false }); box(ax + s1, lo, az - th / 2 - 0.05, ax + s1 + 0.12, hi, az + th / 2 + 0.05, M.trim, { col: false }); }
       else { box(ax - th / 2 - 0.05, lo, az + s0 - 0.12, ax + th / 2 + 0.05, hi, az + s0, M.trim, { col: false }); box(ax - th / 2 - 0.05, lo, az + s1, ax + th / 2 + 0.05, hi, az + s1 + 0.12, M.trim, { col: false }); }
@@ -292,12 +330,12 @@ function mapKit(W, root) {
     box(x - w / 2, 0.25, z - d / 2, x + w / 2, 1.05, z + d / 2, m, { surf: 'metal' }); const cw = rot ? 1.7 : 2.4, cd = rot ? 2.4 : 1.7;
     box(x - cw / 2, 1.05, z - cd / 2, x + cw / 2, 1.6, z + cd / 2, M.glass, { surf: 'metal' }); box(x - w / 2 + 0.2, 0, z - d / 2 + 0.2, x + w / 2 - 0.2, 0.25, z + d / 2 - 0.2, M.trim, { col: false }); };
   const light = (x, y, z, col = '#cfe8ff', i = 6, d = 10) => { const L = new THREE.PointLight(col, i, d, 2); L.position.set(x, y, z); root.add(L); };
-  return { M, box, floor, wall, stairs, rail, crate, container, strip, perimeter, subtract, slab, tree, pine, tank, car, light };
+  return { M, box, floor, wall, stairs, rail, crate, container, strip, perimeter, subtract, slab, tree, pine, tank, car, light, pane, barrel, ladder, zip };
 }
 
 // ---------------- de map: Nexus ----------------
 function buildNexus(W, root, K) {
-  const { M, box, floor, wall, stairs, rail, crate, container, strip, perimeter } = K;
+  const { M, box, floor, wall, stairs, rail, crate, container, strip, perimeter, barrel, ladder, zip } = K;
   // ---- grond (met gaten voor de trappen naar de tunnel) ----
   const Y = { U: 3.6, B: -3.2 };
   // buiten: stof; binnen hal/labs: metaal
@@ -346,7 +384,15 @@ function buildNexus(W, root, K) {
   wall(-10, 8, 10, 8, 0, HH, 0.5, M.panel, [[0, 3, 0, 3], [-6, 2.2, 0, 3], [6, 2.2, 0, 3]]);
   wall(-10, -8, -10, 8, 0, HH, 0.5, M.panel, [[0, 3, 0, 3]]);
   wall(10, -8, 10, 8, 0, HH, 0.5, M.panel, [[0, 3, 0, 3]]);
-  box(-10.3, HH, -8.3, 10.3, HH + 0.5, 8.3, M.dark, { surf: 'metal' });
+  box(-10.3, HH, -8.3, 10.3, HH + 0.5, 8.3, M.dark, { surf: 'metal', floor: true });
+  // dak van de hal: lage rand als dekking, ladders aan de oost- en westkant, ventilatoren
+  { const RY = HH + 0.5;
+    box(-10.3, RY, -8.3, 10.3, RY + 0.7, -7.9, M.dark); box(-10.3, RY, 7.9, -0.9, RY + 0.7, 8.3, M.dark); box(0.9, RY, 7.9, 10.3, RY + 0.7, 8.3, M.dark);
+    box(-10.3, RY, -7.9, -9.9, RY + 0.7, 1.9, M.dark); box(-10.3, RY, 3.3, -9.9, RY + 0.7, 7.9, M.dark);
+    box(9.9, RY, -7.9, 10.3, RY + 0.7, -3.3, M.dark); box(9.9, RY, -1.9, 10.3, RY + 0.7, 7.9, M.dark);
+    box(-5, RY, -4, -3, RY + 1.2, -2, M.trim); box(3, RY, 2, 5, RY + 1.2, 4, M.trim); box(-1, RY, -6.5, 1, RY + 1.0, -5.5, M.trim); crate(6, -5.5, 1.1, RY); crate(-6.5, 5.5, 1.1, RY);
+    ladder(10.25, -2.6, 0, RY, 'x+', [9.2, -2.6]); ladder(-10.25, 2.6, 0, RY, 'x-', [-9.2, 2.6]);
+    zip(0, RY + 2.7, 6.8, 0, 3.7 + 2.2, 17.6); }
   for (const z of [-4, 0, 4]) strip(-7, HH - 0.05, z - 0.25, 7, HH, z + 0.25, M.white);
   // loopbruggen rondom op niveau U
   const cw = (x0, z0, x1, z1) => box(x0, Y.U - 0.3, z0, x1, Y.U, z1, M.floor, { floor: true });
@@ -390,15 +436,20 @@ function buildNexus(W, root, K) {
 
   // ---- zuid: laboratorium (binnen, met gang en kamers) ----
   const LH = 3.4, lz0 = 11, lz1 = 20;
-  wall(-14, lz0, 14, lz0, 0, LH, 0.3, M.panel, [[-3.5, 1.8, 0, 2.4], [3.5, 1.8, 0, 2.4], [-10.5, 1.6, 0, 2.4], [10.5, 1.6, 0, 2.4], [-5.6, 1.4, 1, 2], [5.6, 1.4, 1, 2], [-12.6, 1.2, 1, 2], [12.6, 1.2, 1, 2]]);
-  wall(-14, lz1, 14, lz1, 0, LH, 0.3, M.panel, [[-6, 2, 1, 2], [6, 2, 1, 2]]);
+  wall(-14, lz0, 14, lz0, 0, LH, 0.3, M.panel, [[-3.5, 1.8, 0, 2.4], [3.5, 1.8, 0, 2.4], [-10.5, 1.6, 0, 2.4], [10.5, 1.6, 0, 2.4], [-5.6, 1.4, 1, 2, 1], [5.6, 1.4, 1, 2, 1], [-12.6, 1.2, 1, 2, 1], [12.6, 1.2, 1, 2, 1]]);
+  wall(-14, lz1, 14, lz1, 0, LH, 0.3, M.panel);
+  box(-14.2, 0, lz1 + 0.15, 14.2, LH + 0.3, 22, M.dark); // geen smalle gang meer achter het lab (daar liepen bots vast)
   wall(-14, lz0, -14, lz1, 0, LH, 0.3, M.panel, [[15, 1.6, 0, 2.4]]);
   wall(14, lz0, 14, lz1, 0, LH, 0.3, M.panel, [[15, 1.6, 0, 2.4]]);
   // gang z 14..16, kamers erboven en eronder
-  wall(-14, 14, 14, 14, 0, LH, 0.2, M.panel, [[-10.5, 1.4, 0, 2.3], [-3.5, 1.4, 0, 2.3], [3.5, 1.4, 0, 2.3], [10.5, 1.4, 0, 2.3]]);
-  wall(-14, 16, 14, 16, 0, LH, 0.2, M.panel, [[-10.5, 1.4, 0, 2.3], [-3.5, 1.4, 0, 2.3], [3.5, 1.4, 0, 2.3], [10.5, 1.4, 0, 2.3]]);
-  for (const x of [-7, 0, 7]) { wall(x, lz0, x, 14, 0, LH, 0.2, M.panel, [[12.5, 1.2, 0, 2.3]]); wall(x, 16, x, lz1, 0, LH, 0.2, M.panel); }
-  box(-14.2, LH, lz0 - 0.2, 14.2, LH + 0.3, lz1 + 0.2, M.dark, { surf: 'metal' });
+  wall(-14, 14, 14, 14, 0, LH, 0.2, M.drywall, [[-10.5, 1.4, 0, 2.3], [-3.5, 1.4, 0, 2.3], [3.5, 1.4, 0, 2.3], [10.5, 1.4, 0, 2.3]]);
+  wall(-14, 16, 14, 16, 0, LH, 0.2, M.drywall, [[-10.5, 1.4, 0, 2.3], [-3.5, 1.4, 0, 2.3], [3.5, 1.4, 0, 2.3], [10.5, 1.4, 0, 2.3]]);
+  for (const x of [-7, 0, 7]) { wall(x, lz0, x, 14, 0, LH, 0.2, M.drywall, [[12.5, 1.2, 0, 2.3]]); wall(x, 16, x, lz1, 0, LH, 0.2, M.drywall); }
+  box(-14.2, LH, lz0 - 0.2, 14.2, LH + 0.3, lz1 + 0.2, M.dark, { surf: 'metal', floor: true });
+  // labdak: bereikbaar met ladders en de zipline vanaf de hal
+  { const RY = LH + 0.3; box(-3, RY, 18, -1, RY + 1.0, 19.5, M.trim); box(5, RY, 12, 7, RY + 1.0, 13.5, M.trim); crate(-9, 13, 1.1, RY); crate(10, 18.5, 1.1, RY);
+    box(-14.2, RY, lz0 - 0.2, 14.2, RY + 0.5, lz0 + 0.1, M.dark);
+    ladder(-14.15, 18.5, 0, RY, 'x-', [-13.2, 18.5]); ladder(14.15, 18.5, 0, RY, 'x+', [13.2, 18.5]); }
   floor(-14, lz0, 14, lz1, 0.02, M.floor, { col: false });
   for (let x = -12; x <= 12; x += 4) strip(x - 0.8, LH - 0.04, 14.6, x + 0.8, LH, 15.4, M.white);
   // labtafels en kasten als dekking
@@ -408,7 +459,8 @@ function buildNexus(W, root, K) {
   winLight(-7, 15); winLight(7, 15);
   // strook buiten het lab
   crate(-12, 9.6); crate(12, 9.6); crate(-16, 13, 1.3); crate(16, 18, 1.3); container(-20, 17, 1, M.contB); container(20, 13, 1, M.contR);
-  crate(-24, 20); crate(24, 20); box(-2, 0, 21, 2, 1.1, 21.4, M.dark);
+  crate(-24, 20); crate(24, 20);
+  barrel(-13.6, 9.4); barrel(13.6, 9.4); barrel(-24.5, -15.6); barrel(24.5, -16); barrel(-15, -25.5); barrel(-16.2, 19.6);
 
   // ---- spawn-hangars ----
   for (const s of [-1, 1]) {
@@ -436,7 +488,7 @@ function buildNexus(W, root, K) {
   W.spawns = {
     0: [[-27, -6], [-27, 6], [-24, -3.5], [-24, 3.5], [-23, 0], [-24, -8], [-24, 8]].map(([x, z]) => ({ x, z, y: 0 })),
     1: [[27, -6], [27, 6], [24, -3.5], [24, 3.5], [23, 0], [24, -8], [24, 8]].map(([x, z]) => ({ x, z, y: 0 })),
-    mid: [[-16, -12], [16, -12], [-16, 18], [16, 14], [0, -20], [5, 21], [-12, 4], [12, -4], [-12, -33], [12, -31]].map(([x, z]) => ({ x, z, y: 0 })),
+    mid: [[-16, -12], [16, -12], [-16, 18], [16, 14], [0, -20], [18, 20.5], [-12, 4], [12, -4], [-12, -33], [12, -31]].map(([x, z]) => ({ x, z, y: 0 })),
   };
   W.hotspots = [[0, -4.5, 0], [0, 4.5, 0], [0, -15.5, Y.U], [-8, -14, 0], [8, -14, 0], [0, 15, 0], [-10, 15, 0], [10, 15, 0], [0, 0, Y.B], [-12, 0, Y.B], [12, 0, Y.B],
     [-8.7, 0, Y.U], [8.7, 0, Y.U], [-14, -4, 0], [14, 4, 0], [-17, -15, 0], [17, -15, 0], [-17, 18, 0], [17, 13, 0], [0, -30, Y.U], [-12, -30, 0], [12, -27, 0]];
@@ -444,7 +496,7 @@ function buildNexus(W, root, K) {
 }
 // ---------------- de map: Haven (containerhaven met vrachtschip) ----------------
 function buildHaven(W, root, K) {
-  const { M, box, floor, wall, stairs, rail, crate, container, strip, perimeter, slab, tank, light } = K;
+  const { M, box, floor, wall, stairs, rail, crate, container, strip, perimeter, slab, tank, light, barrel, ladder, zip } = K;
   const R = [[-34, -30, 34, 16], [-46, -14, -34, 10], [34, -10, 46, 14], [-17, 16, -14, 20], [14, 16, 17, 20], [-24, 20, 24, 30]];
   floor(-34, -30, 34, 16, 0, M.concrete, { th: 1 }); floor(-46, -14, -34, 10, 0, M.asphalt, { th: 1 }); floor(34, -10, 46, 14, 0, M.asphalt, { th: 1 });
   perimeter(R, e => {
@@ -460,7 +512,10 @@ function buildHaven(W, root, K) {
   // ---- loods (noord) met tussenverdieping ----
   wall(-14, -16, 14, -16, 0, 7, 0.5, M.brick, [[-7, 4, 0, 4.5], [7, 4, 0, 4.5], [0, 1.8, 0, 2.4]]);
   wall(-14, -30, -14, -16, 0, 7, 0.5, M.brick, [[-20, 2, 0, 2.6]]); wall(14, -30, 14, -16, 0, 7, 0.5, M.brick, [[-20, 2, 0, 2.6]]);
-  box(-14.3, 7, -30, 14.3, 7.4, -15.7, M.dark, { surf: 'metal' });
+  box(-14.3, 7, -30, 14.3, 7.4, -15.7, M.dark, { surf: 'metal', floor: true });
+  // dak van de loods (ladder aan de oostkant): dakramen en ventilatoren als dekking
+  box(-14.3, 7.4, -15.9, 14.3, 7.9, -15.6, M.dark); box(-6, 7.4, -24, -4, 8.6, -22, M.trim); box(4, 7.4, -21, 6, 8.6, -19, M.trim); box(-1.5, 7.4, -28, 1.5, 8.1, -26.5, M.glass, { surf: 'metal' }); crate(10, -27, 1.1, 7.4); crate(-10, -19, 1.1, 7.4);
+  ladder(14.25, -28, 0, 7.4, 'x+', [13.2, -28]);
   floor(-13.75, -30, 13.75, -25, 3.6, M.floor, { th: 0.3 }); floor(-13.75, -25, -12.4, -23, 3.6, M.floor, { th: 0.3 }); floor(12.4, -25, 13.75, -23, 3.6, M.floor, { th: 0.3 });
   stairs(-12.4, -25, -7, -23, 0, 3.6, 'x-'); stairs(7, -25, 12.4, -23, 0, 3.6, 'x+');
   rail(-11.8, -25.1, 11.8, -25, 3.6); rail(-12.4, -23, -7, -22.9, 0.2); rail(7, -23, 12.4, -22.9, 0.2); rail(-13.75, -23, -12.4, -22.9, 3.6); rail(12.4, -23, 13.75, -22.9, 3.6);
@@ -468,8 +523,8 @@ function buildHaven(W, root, K) {
   crate(-12, -17.5); crate(12, -17.8, 1.3); crate(0, -27.5, 1.1, 3.6); crate(-6, -28.5, 1.2, 3.6); crate(8, -27, 1.0, 3.6);
   for (const x of [-10, 0, 10]) strip(x - 2, 6.9, -24, x + 2, 7, -22, M.white);
   // ---- havenkantoor met dakterras (noordwest) ----
-  wall(-32, -20, -24, -20, 0, 3.4, 0.3, M.plaster, [[-28, 1.9, 0, 2.4], [-30.6, 1.4, 1, 2.2]]); wall(-32, -28, -24, -28, 0, 3.4, 0.3, M.plaster);
-  wall(-32, -28, -32, -20, 0, 3.4, 0.3, M.plaster, [[-24, 1.6, 1, 2.2]]); wall(-24, -28, -24, -20, 0, 3.4, 0.3, M.plaster, [[-25, 1.4, 1, 2.2]]);
+  wall(-32, -20, -24, -20, 0, 3.4, 0.3, M.plaster, [[-28, 1.9, 0, 2.4], [-30.6, 1.4, 1, 2.2, 1]]); wall(-32, -28, -24, -28, 0, 3.4, 0.3, M.plaster);
+  wall(-32, -28, -32, -20, 0, 3.4, 0.3, M.plaster, [[-24, 1.6, 1, 2.2, 1]]); wall(-24, -28, -24, -20, 0, 3.4, 0.3, M.plaster, [[-25, 1.4, 1, 2.2, 1]]);
   box(-32.2, 3.4, -28.2, -23.8, 3.7, -19.8, M.dark, { floor: true }); stairs(-23.8, -27.6, -21.8, -22.2, 0, 3.7, 'z-');
   box(-30.5, 0, -26.5, -28.5, 0.9, -25.5, M.wood); box(-26.5, 0, -24, -25.5, 1.8, -21.5, M.navy);
   rail(-32.2, -28.3, -23.8, -28.2, 3.7); rail(-32.3, -28.2, -32.2, -19.8, 3.7);
@@ -481,10 +536,15 @@ function buildHaven(W, root, K) {
   crate(-6, -10); crate(4, 0); crate(-12, -6, 1.1); crate(16, -1); crate(17, -1, 0.9, 1.2); crate(-8, 12); crate(10, 12, 1.3); crate(-20, 4); crate(28, -2); crate(-2, -13);
   // portaalkraan
   for (const [x, z] of [[18, -12], [18, 13], [26, -12], [26, 13]]) box(x - 0.45, 0, z - 0.45, x + 0.45, 14, z + 0.45, M.yellow);
-  box(17.4, 14, -12.6, 26.6, 15, -11.4, M.yellow, { col: false }); box(17.4, 14, 12.4, 26.6, 15, 13.6, M.yellow, { col: false });
+  box(17.4, 14, -12.6, 26.6, 15, -11.4, M.yellow, { col: false });
+  // kraanplatform op 6 m met ladder, zipline naar de brug van het schip
+  box(18.45, 5.7, -13.2, 25.55, 6.0, -10.8, M.floor, { floor: true }); rail(18.45, -13.3, 25.55, -13.2, 6); rail(18.45, -10.8, 21.6, -10.7, 6); rail(22.4, -10.8, 25.55, -10.7, 6);
+  ladder(22, -10.65, 0, 6, 'z+', [22, -12]);
+  zip(24.5, 6 + 2.2, -12, -18, 5.7 + 2.2, 25); box(17.4, 14, 12.4, 26.6, 15, 13.6, M.yellow, { col: false });
   box(21, 15, -12.6, 23, 16.2, 31, M.yellow, { col: false }); box(21.2, 11, 24, 22.8, 15, 25, M.trim, { col: false });
   // brandstoftanks (noordoost)
   tank(24, -24, 2.6, 6, M.panel); tank(31, -23, 2.2, 5, M.panel); box(20, 0, -19.5, 33, 0.6, -18.8, M.trim);
+  barrel(19.6, -21.5); barrel(28.2, -20.4); barrel(-31, -17.6); barrel(-11, 14); barrel(11.5, -14.2); barrel(-21.5, -12.4);
   // basissen
   for (const s of [-1, 1]) { const x0 = s < 0 ? -46 : 34, x1 = s < 0 ? -34 : 46, z0 = s < 0 ? -14 : -10;
     box(x0, 5, z0, x1, 5.4, z0 + 6, M.dark, { col: false }); for (const x of [x0 + 0.5, x1 - 0.5]) box(x - 0.2, 0, z0 + 5.6, x + 0.2, 5, z0 + 6, M.dark);
@@ -515,25 +575,33 @@ function buildHaven(W, root, K) {
 
 // ---------------- de map: Kantoor (L-vormig kantoorgebouw met binnenplaats) ----------------
 function buildKantoor(W, root, K) {
-  const { M, box, floor, wall, stairs, rail, crate, strip, perimeter, slab, tree, car, light } = K;
+  const { M, box, floor, wall, stairs, rail, crate, strip, perimeter, slab, tree, car, light, barrel, ladder, zip } = K;
   const A = [-40, -26, 12, -10], B = [-4, -10, 12, 30];
-  const R = [A, B, [-34, -10, -4, 26], [-48, 6, -34, 26], [-24, 26, -10, 34]];
+  const R = [A, B, [-34, -10, -4, 26], [-48, 6, -34, 26], [-24, 26, -10, 34], [-48, -10, -34, 6]];
   floor(A[0], A[1], A[2], A[3], 0, M.carpet); floor(B[0], B[1], B[2], B[3], 0, M.carpet);
-  floor(-34, -10, -4, 26, 0, M.concrete); floor(-48, 6, -34, 26, 0, M.asphalt); floor(-24, 26, -10, 34, 0, M.asphalt);
+  floor(-34, -10, -4, 26, 0, M.concrete); floor(-48, 6, -34, 26, 0, M.asphalt); floor(-24, 26, -10, 34, 0, M.asphalt); floor(-48, -10, -34, 6, 0, M.asphalt);
   perimeter(R, e => {
     const bld = (e.o === 'h' && (e.line === -26 || e.line === -10)) || (e.o === 'v' && e.line === 12) || (e.o === 'h' && e.line === 30 && e.a >= -4) || (e.o === 'v' && e.line === -40 && e.b <= -10);
     return bld ? { h: 7.6, mat: M.plaster, th: 0.6 } : { h: 3.2, mat: M.brick, th: 0.5 };
   });
   // gevels aan de binnenplaats (ramen + deuren, boven deuren naar het balkon)
-  wall(-34, -10, -4, -10, 0, 7.6, 0.4, M.plaster, [[-24, 2.2, 0, 2.5], [-12, 2.2, 0, 2.5], [-30, 2.4, 1, 2.4], [-18, 2.4, 1, 2.4], [-7.5, 2.4, 1, 2.4], [-28, 1.8, 3.6, 6], [-14, 1.8, 3.6, 6], [-21, 2.4, 4.6, 6.2], [-7.5, 2.4, 4.6, 6.2]]);
-  wall(-4, -10, -4, 30, 0, 7.6, 0.4, M.plaster, [[4, 2.2, 0, 2.5], [20, 2.2, 0, 2.5], [-4, 2.4, 1, 2.4], [12, 2.4, 1, 2.4], [26, 2.4, 1, 2.4], [0, 2.4, 4.6, 6.2], [10, 2.4, 4.6, 6.2], [20, 2.4, 4.6, 6.2]]);
+  wall(-34, -10, -4, -10, 0, 7.6, 0.4, M.plaster, [[-24, 2.2, 0, 2.5], [-12, 2.2, 0, 2.5], [-30, 2.4, 1, 2.4, 1], [-18, 2.4, 1, 2.4, 1], [-7.5, 2.4, 1, 2.4, 1], [-28, 1.8, 3.6, 6], [-14, 1.8, 3.6, 6], [-21, 2.4, 4.6, 6.2, 1], [-7.5, 2.4, 4.6, 6.2, 1]]);
+  wall(-4, -10, -4, 30, 0, 7.6, 0.4, M.plaster, [[4, 2.2, 0, 2.5], [20, 2.2, 0, 2.5], [-4, 2.4, 1, 2.4, 1], [12, 2.4, 1, 2.4, 1], [26, 2.4, 1, 2.4, 1], [0, 2.4, 4.6, 6.2, 1], [10, 2.4, 4.6, 6.2, 1], [20, 2.4, 4.6, 6.2, 1]]);
+  // westgevel van vleugel A aan het nieuwe steegje: deur en raam
+  wall(-40, -10, -34, -10, 0, 7.6, 0.4, M.plaster, [[-37, 1.8, 0, 2.4], [-37, 2.4, 4.6, 6.2, 1]]);
+  // steegje (derde route): muur naar de binnenplaats met een doorgang, containers en pallets als dekking
+  wall(-34, -10, -34, 6, 0, 3.2, 0.5, M.brick, [[-3, 2.6, 0, 2.6]]);
+  box(-47.6, 0, -6, -45.6, 1.5, -3.4, M.navy); box(-47.6, 0, 0, -45.6, 1.5, 2.6, M.contG); box(-40, 0, -3.5, -38.6, 0.5, -2, M.wood); box(-39.9, 0.5, -3.4, -38.7, 1.0, -2.1, M.wood);
+  crate(-36, 3.6); crate(-42.5, -8.5, 1.1);
+  // muur tussen parkeerplaats (spawn) en binnenplaats: 2 poorten en een laag stuk om overheen te springen
+  wall(-34, 6, -34, 26, 0, 2.4, 0.5, M.brick, [[10, 3, 0, 2.4], [22, 3, 0, 2.4], [16, 3.4, 1.0, 2.4]]);
   // begane grond vleugel A
   wall(-40, -20, 12, -20, 0, 3.2, 0.2, M.plaster, [[-35, 1.8, 0, 2.4], [-25, 1.8, 0, 2.4], [-15, 1.8, 0, 2.4], [-5, 1.8, 0, 2.4], [8, 1.8, 0, 2.4]]);
   for (const x of [-30, -20, -10]) wall(x, -26, x, -20, 0, 3.2, 0.2, M.plaster);
   wall(-40, -16, 2, -16, 0, 3.2, 0.2, M.plaster, [[-36, 1.8, 0, 2.4], [-22, 1.8, 0, 2.4], [-8, 1.8, 0, 2.4]]); wall(6, -16, 12, -16, 0, 3.2, 0.2, M.plaster, [[9, 1.8, 0, 2.4]]);
   wall(-28, -16, -28, -10, 0, 3.2, 0.2, M.plaster); wall(-16, -16, -16, -10, 0, 3.2, 0.2, M.plaster);
   // begane grond vleugel B
-  wall(2, -16, 2, 30, 0, 3.2, 0.2, M.plaster, [[-13, 1.8, 0, 2.4], [0, 1.8, 0, 2.4], [8, 1.8, 0, 2.4], [16, 1.8, 0, 2.4], [26, 1.8, 0, 2.4]]);
+  wall(2, -16, 2, 30, 0, 3.2, 0.2, M.plaster, [[-13, 1.8, 0, 2.4], [0, 1.8, 0, 2.4], [8, 1.8, 0, 2.4], [16, 1.8, 0, 2.4], [21.4, 1.8, 0, 2.4]]);
   wall(6, -16, 6, 30, 0, 3.2, 0.2, M.plaster, [[-6, 1.8, 0, 2.4], [4, 1.8, 0, 2.4], [12, 1.8, 0, 2.4], [20, 1.8, 0, 2.4], [27, 1.8, 0, 2.4]]);
   wall(-4, 0, 2, 0, 0, 3.2, 0.2, M.plaster); wall(-4, 12, 2, 12, 0, 3.2, 0.2, M.plaster);
   for (const z of [-4, 8, 20]) wall(6, z, 12, z, 0, 3.2, 0.2, M.plaster);
@@ -547,7 +615,7 @@ function buildKantoor(W, root, K) {
   // bovenverdieping: open kantoortuin (A) en vergaderkamers (B)
   for (let x = -35; x <= 6; x += 6.5) for (const z of [-23, -13.5]) { if (x < -30 && z > -16) continue; box(x - 0.8, 3.6, z - 0.4, x + 0.8, 4.35, z + 0.4, M.wood); strip(x - 0.3, 4.35, z - 0.05, x + 0.3, 4.75, z + 0.03, M.trim); }
   for (const x of [-31, -18, -5, 8]) box(x - 2, 3.6, -18.1, x + 2, 4.8, -17.9, M.navy);
-  wall(2, -10, 2, 30, 3.6, 7.2, 0.2, M.plaster, [[-5, 2, 3.6, 6], [6, 2, 3.6, 6], [16, 2, 3.6, 6], [26, 2, 3.6, 6]]);
+  wall(2, -10, 2, 30, 3.6, 7.2, 0.2, M.plaster, [[-5, 2, 3.6, 6], [6, 2, 3.6, 6], [16, 2, 3.6, 6], [21.4, 2, 3.6, 6]]);
   for (const z of [2, 14]) wall(-4, z, 2, z, 3.6, 7.2, 0.2, M.plaster, [[-1, 1.8, 3.6, 6]]);
   for (const z of [-6, 4, 14]) { box(7, 3.6, z - 0.5, 11, 4.35, z + 0.5, M.wood); } box(-3, 3.6, 7, 1, 4.35, 9, M.wood); box(-3, 3.6, 20, 1, 4.35, 22, M.wood);
   // balkon aan de binnenplaats
@@ -564,24 +632,35 @@ function buildKantoor(W, root, K) {
   for (const [x, z] of [[-14, 0], [-26, 2], [-14, 18], [-24, 18]]) { box(x - 1.5, 0, z - 0.5, x + 1.5, 0.9, z + 0.5, M.concrete); box(x - 1.4, 0.9, z - 0.4, x + 1.4, 1.05, z + 0.4, M.leaf, { col: false }); }
   box(-32, 0, 12, -29.6, 2.6, 17.5, M.panel, { surf: 'metal' }); box(-32, 2.6, 12, -29.6, 2.65, 13.5, M.trim, { col: false });
   // parkeerplaats en poort
-  car(-42, 9.5, 1, '#9b2b26'); car(-38.5, 9.5, 1, '#2a3f66'); car(-42, 22.5, 1, '#6d6f73'); car(-38.5, 22.5, 1, '#2d5a3a'); car(-36.5, 16, 0, '#c9c2b0');
+  car(-42, 9.5, 1, '#9b2b26'); car(-38.5, 9.5, 1, '#2a3f66'); car(-42, 22.5, 1, '#6d6f73'); car(-38.5, 22.5, 1, '#2d5a3a'); car(-37.4, 16, 0, '#c9c2b0');
   for (let z = 7; z <= 25; z += 3) strip(-44.2, 0.01, z, -36.2, 0.03, z + 0.12, M.white);
-  box(-21, 0, 28, -18, 2.6, 31, M.plaster); box(-21.3, 2.6, 27.7, -17.7, 2.9, 31.3, M.dark, { col: false }); box(-17.6, 0.9, 30.2, -11, 1.05, 30.4, M.red, { col: false });
+  box(-21, 0, 28, -18, 2.6, 31, M.plaster); box(-21.3, 2.6, 27.7, -17.7, 2.9, 31.3, M.dark, { floor: true }); box(-17.6, 0.9, 30.2, -11, 1.05, 30.4, M.red, { col: false });
   crate(-13, 32.5); crate(-12, 28, 1.3); crate(-46, 7.5);
+  // kiosk op de binnenplaats (houten wanden, dak met ladder = uitkijkpunt)
+  wall(-14, 3, -10, 3, 0, 2.8, 0.2, M.wood, [[-12, 2.4, 1.0, 2.2]]); wall(-14, 8, -10, 8, 0, 2.8, 0.2, M.wood, [[-12, 1.4, 0, 2.2]]);
+  wall(-14, 3, -14, 8, 0, 2.8, 0.2, M.wood, [[5.5, 1.6, 1.0, 2.2]]); wall(-10, 3, -10, 8, 0, 2.8, 0.2, M.wood, [[5, 1.4, 1.0, 2.2]]);
+  box(-14.2, 2.8, 2.8, -9.8, 3.0, 8.2, M.dark, { floor: true }); box(-13.8, 3.0, 2.85, -10.2, 3.9, 3.05, M.red); box(-13.8, 0, 3.2, -10.2, 1.0, 3.8, M.wood);
+  ladder(-9.85, 7.2, 0, 3.0, 'x+', [-11, 7.2]);
+  // lage muurtjes als dekking en piekplekken
+  box(-29, 0, -6, -28.4, 1.05, -1.5, M.concrete); box(-26, 0, 13, -22, 1.05, 13.6, M.concrete); box(-31, 0, 19.5, -30.4, 1.1, 23.5, M.concrete); box(-9, 0, 15.5, -6.5, 1.05, 16.1, M.concrete);
+  // poortgebouw als platform, zipline vanaf het balkon er naartoe
+  ladder(-21.45, 29.5, 0, 2.9, 'x-', [-19.6, 29.5]);
+  zip(-20, 3.6 + 2.2, -9, -19.5, 2.9 + 2.2, 29.4);
+  barrel(-46.8, -8.6); barrel(-35, -6.5); barrel(-5, 25); barrel(-15.2, 29.2); barrel(-32.6, 25);
   W.bounds = { x0: -48, x1: 12, z0: -26, z1: 34 };
   W.spawns = {
     0: [[-46.5, 12], [-46.5, 16], [-46.5, 20], [-40, 13], [-40, 19], [-44.5, 25], [-37, 25]].map(([x, z]) => ({ x, z, y: 0 })),
     1: [[8, -23], [10.5, -22], [5, -22.5], [4, -18], [8, -18], [10.5, -18], [10.5, -24.7]].map(([x, z]) => ({ x, z, y: 0 })),
-    mid: [[-20, 0, 0], [-36, -22, 0], [9, 27, 0], [-13, 29, 0], [-30, -20, 3.6], [8, 10, 3.6], [-28, 24, 0], [-1, -13, 0], [-10, 14, 0]].map(([x, z, y]) => ({ x, z, y })),
+    mid: [[-44, -6, 0], [-38, 0, 0], [-36, -22, 0], [-27, -22, 0], [9, 27, 0], [10.5, 0, 0], [-13, 31, 0], [-30, -20, 3.6], [8, 10, 3.6], [-1, -13, 0], [-1, 22, 0]].map(([x, z, y]) => ({ x, z, y })),
   };
   W.hotspots = [[-19, 3, 0], [-28, 0, 0], [-10, 16, 0], [-28, 22, 0], [-35, -18, 0], [-20, -18, 0], [0, -18, 0], [-20, -23, 0], [-34, -13, 0], [4, 0, 0], [4, 16, 0], [9, 10, 0], [-1, 6, 0], [-1, 22, 0], [9, -8, 0],
-    [-30, -18, 3.6], [-10, -18, 3.6], [6, -22, 3.6], [8, 0, 3.6], [-1, 10, 3.6], [8, 22, 3.6], [-20, -9, 3.6], [-41, 16, 0], [-17, 30, 0]];
+    [-30, -18, 3.6], [-10, -18, 3.6], [6, -22, 3.6], [8, 0, 3.6], [-1, 10, 3.6], [8, 22, 3.6], [-20, -9, 3.6], [-41, 16, 0], [-17, 30, 0], [-42, -4, 0], [-37, -13, 0], [-12, 5.5, 3.0], [-12, 5.5, 0]];
   W.points = { hp: [[-19, 4, 0, 5], [4, 6, 0, 4], [-12, -18, 3.6, 5], [-41, 16, 0, 5], [-17, 30, 0, 4], [-22, -13, 0, 4]], sites: { A: [-4, -18, 3.6], B: [9, 14, 0] } };
 }
 
 // ---------------- de map: Sneeuwbasis (bevroren rivier, bunker, uitkijktoren en een heuvel) ----------------
 function buildSneeuw(W, root, K) {
-  const { M, box, floor, wall, stairs, rail, crate, container, strip, perimeter, subtract, tank, pine } = K;
+  const { M, box, floor, wall, stairs, rail, crate, container, strip, perimeter, subtract, tank, pine, barrel, ladder, zip } = K;
   const R = [[-46, -18, -20, 18], [-20, -30, 20, 30], [20, -22, 46, 16]];
   perimeter(R, () => ({ h: 9, y0: -3, mat: M.concrete }));
   floor(-46, -18, -20, 18, 0, M.snow, { th: 1 });
@@ -596,22 +675,24 @@ function buildSneeuw(W, root, K) {
   floor(20, -22, 26, 16, 0, M.snow, { th: 1 }); floor(26, -22, 46, 16, 2.4, M.snow, { th: 3.4 });
   for (const [z0, z1] of [[-18, -14], [-2, 2], [9, 13]]) stairs(20.4, z0, 26, z1, 0, 2.4, 'x+', M.snow);
   // bunker (noord) met dak
-  wall(-18, -20, -8, -20, 0, 3.4, 0.4, M.concrete, [[-10.5, 1.8, 0, 2.4], [-15, 1.6, 1.2, 2]]); wall(-18, -28, -8, -28, 0, 3.4, 0.4, M.concrete);
+  wall(-18, -20, -8, -20, 0, 3.4, 0.4, M.concrete, [[-10.5, 1.8, 0, 2.4], [-15, 1.6, 1.2, 2, 1]]); wall(-18, -28, -8, -28, 0, 3.4, 0.4, M.concrete);
   wall(-18, -28, -18, -20, 0, 3.4, 0.4, M.concrete, [[-24, 1.8, 0, 2.4]]); wall(-8, -28, -8, -20, 0, 3.4, 0.4, M.concrete, [[-24, 1.4, 1.2, 2]]);
   box(-18.3, 3.4, -28.3, -7.7, 3.8, -19.7, M.dark, { floor: true }); box(-18.3, 3.8, -28.3, -7.7, 3.9, -19.7, M.snow, { col: false });
   stairs(-7.7, -28, -5.7, -22, 0, 3.8, 'z-'); rail(-18.3, -28.4, -7.7, -28.3, 3.8);
   box(-16, 0, -27, -13, 1.6, -26, M.navy); box(-11, 0, -24, -9, 0.9, -22, M.dark); crate(-16.5, -21.5);
   // barak (zuid)
-  wall(8, 20, 18, 20, 0, 3.2, 0.3, M.wood, [[13, 1.8, 0, 2.4], [10, 1.4, 1.1, 2.1], [16, 1.4, 1.1, 2.1]]); wall(8, 28, 18, 28, 0, 3.2, 0.3, M.wood, [[13, 1.6, 1.1, 2.1]]);
+  wall(8, 20, 18, 20, 0, 3.2, 0.3, M.wood, [[13, 1.8, 0, 2.4], [10, 1.4, 1.1, 2.1, 1], [16, 1.4, 1.1, 2.1, 1]]); wall(8, 28, 18, 28, 0, 3.2, 0.3, M.wood, [[13, 1.6, 1.1, 2.1, 1]]);
   wall(8, 20, 8, 28, 0, 3.2, 0.3, M.wood, [[24, 1.8, 0, 2.4]]); wall(18, 20, 18, 28, 0, 3.2, 0.3, M.wood, [[24, 1.4, 1.1, 2.1]]);
-  box(7.7, 3.2, 19.7, 18.3, 3.5, 28.3, M.dark); box(7.6, 3.5, 19.6, 18.4, 3.75, 28.4, M.snow, { col: false });
+  box(7.7, 3.2, 19.7, 18.3, 3.5, 28.3, M.dark, { floor: true }); ladder(18.45, 22.5, 0, 3.5, 'x+', [17.3, 22.5]); crate(10, 26, 1.0, 3.5); box(7.6, 3.5, 19.6, 18.4, 3.75, 28.4, M.snow, { col: false });
   for (const x of [10, 16]) for (const z of [22.3, 25.7]) box(x - 1, 0, z - 0.45, x + 1, 0.6, z + 0.45, M.navy); box(12.5, 0, 26.5, 13.5, 1.8, 27.6, M.dark);
   // uitkijktoren (west van de rivier)
   box(-18, 4.4, 6, -14, 4.8, 10, M.wood, { floor: true }); for (const [x, z] of [[-17.8, 6.2], [-14.2, 6.2], [-17.8, 9.8], [-14.2, 9.8]]) box(x - 0.15, 0, z - 0.15, x + 0.15, 4.4, z + 0.15, M.wood);
   stairs(-14, 7, -6.8, 8.6, 0, 4.8, 'x-', M.wood); rail(-18, 5.9, -14, 6, 4.8); rail(-18, 10, -14, 10.1, 4.8); rail(-18.1, 6, -18, 10, 4.8); rail(-14, 6, -13.9, 7, 4.8); rail(-14, 8.6, -13.9, 10, 4.8);
-  box(-18.3, 7.2, 5.7, -13.7, 7.4, 10.3, M.wood, { col: false }); for (const [x, z] of [[-18, 6], [-14, 6], [-18, 10], [-14, 10]]) box(x - 0.06, 4.8, z - 0.06, x + 0.06, 7.2, z + 0.06, M.wood, { col: false });
+  box(-18.3, 7.2, 5.7, -13.7, 7.4, 10.3, M.wood, { col: false });
+  zip(-15, 4.8 + 2.2, 8.8, 11.2, 3.5 + 2.2, 23.2);
+  barrel(-19, 13.5); barrel(12.6, -27.2); barrel(-6.3, -19); barrel(19, 18.8); barrel(33, -13, 2.4); barrel(-37.2, 10.2); for (const [x, z] of [[-18, 6], [-14, 6], [-18, 10], [-14, 10]]) box(x - 0.06, 4.8, z - 0.06, x + 0.06, 7.2, z + 0.06, M.wood, { col: false });
   // hangar (basis west)
-  wall(-46, -9, -36, -9, 0, 6, 0.5, M.navy); wall(-46, 9, -36, 9, 0, 6, 0.5, M.navy); box(-46, 6, -9.3, -35.7, 6.4, 9.3, M.dark); box(-46, 6.4, -9.3, -35.7, 6.5, 9.3, M.snow, { col: false });
+  wall(-46, -9, -36, -9, 0, 6, 0.5, M.navy); wall(-46, 9, -36, 9, 0, 6, 0.5, M.navy); box(-46, 6, -9.3, -35.7, 6.4, 9.3, M.dark, { floor: true }); box(-46, 6.4, -9.3, -35.7, 6.5, 9.3, M.snow, { col: false }); ladder(-41, 9.25, 0, 6.4, 'z+', [-41, 8]); box(-38, 6.4, -2, -37, 7.4, 2, M.dark);
   for (const z of [-9, 9]) box(-36.3, 0, z - 0.3, -35.7, 6, z + 0.3, M.dark); strip(-36.1, 5.6, -9, -36, 5.8, 9, M.cyan);
   box(-45, 0, -6, -42, 1.6, -3, M.yellow); box(-44.6, 1.6, -5.6, -43, 2.4, -3.4, M.glass); crate(-38, -7.5); crate(-38, 7.5, 1.1); crate(-44, 6, 1.3);
   // radarpost op de heuvel (basis oost)
@@ -662,8 +743,30 @@ export function buildMap(key, root) {
   // 0 = bij basis team 0, 1 = bij basis team 1
   const ax = W.base[1].clone().sub(W.base[0]).setY(0), L2 = ax.lengthSq();
   W.prog = p => clamp(((p.x - W.base[0].x) * ax.x + (p.z - W.base[0].z) * ax.z) / L2, -0.2, 1.2);
-  buildNav(W);
+  buildNav(W); addLinks(W);
   return W;
+}
+// ladders en ziplines als extra verbindingen in het looprooster (voor bots)
+function addLinks(W) {
+  W.linkFails = [];
+  const len = pts => { let l = 0; for (let i = 1; i < pts.length; i++) l += pts[i].distanceTo(pts[i - 1]); return l; };
+  const link = (a, b, pts, speed, kind) => { a.links = a.links || new Map(); a.links.set(b, { pts, speed, kind }); const c = len(pts) / speed * 4.3 + 1.5; a.nb = a.nb.filter(e => e[0] !== b); a.nb.push([b, c]); };
+  const node = (p, tol) => { const n = W.nearestNode(p); return n && Math.abs(n.y - p.y) < tol && Math.hypot(n.x - p.x, n.z - p.z) < 1.6 ? n : null; };
+  for (const L of W.ladders) {
+    const foot = new V3(L.x + L.nx * 0.45, L.y0, L.z + L.nz * 0.45), a = node(foot, 0.5), b = node(L.top, 0.5);
+    if (!a || !b) { W.linkFails.push('ladder ' + L.x + ',' + L.z); continue; }
+    const up = [new V3(a.x, a.y, a.z), foot.clone(), new V3(foot.x, L.y1 + 0.05, foot.z), L.top.clone(), new V3(b.x, b.y, b.z)];
+    link(a, b, up, 3.2, 'ladder'); link(b, a, up.slice().reverse(), 3.8, 'ladder');
+  }
+  for (const Z of W.zips) {
+    const A = Z.a.clone(), B = Z.b.clone(); A.y -= 2.05; B.y -= 2.05;
+    const ga = W.groundAt(A.x, A.z, 0.2, A.y + 0.4), gb = W.groundAt(B.x, B.z, 0.2, B.y + 0.4);
+    const a = node(new V3(A.x, ga, A.z), 0.6), b = node(new V3(B.x, gb, B.z), 0.6);
+    if (!a || !b) { W.linkFails.push('zip ' + Z.a.x + ',' + Z.a.z); continue; }
+    Z.ga = ga; Z.gb = gb;
+    link(a, b, [new V3(a.x, a.y, a.z), new V3(A.x, ga, A.z), A.clone(), B.clone(), new V3(B.x, gb, B.z)], 9, 'zip');
+    link(b, a, [new V3(b.x, b.y, b.z), new V3(B.x, gb, B.z), B.clone(), A.clone(), new V3(A.x, ga, A.z)], 9, 'zip');
+  }
 }
 
 // ---------------- navigatie ----------------
@@ -727,7 +830,7 @@ export function bakeStatic(group, scene, shadow) {
 }
 export function buildSky(root, T) {
   const sd = new V3(...T.sun).normalize();
-  const skyM = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false,
+  const skyM = G.skyM = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false,
     uniforms: { top: { value: new THREE.Color(T.sky[0]) }, mid: { value: new THREE.Color(T.sky[1]) }, hor: { value: new THREE.Color(T.sky[2]) }, sun: { value: sd }, night: { value: T.night }, sunC: { value: new THREE.Color(T.sunCol) } },
     vertexShader: 'varying vec3 vP;void main(){vP=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
     fragmentShader: `uniform vec3 top,mid,hor,sun,sunC;uniform float night;varying vec3 vP;

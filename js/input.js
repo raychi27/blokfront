@@ -3,23 +3,23 @@ import { G, $, clamp } from './util.js';
 
 export const I = {
   mode: 'kbm', move: { x: 0, y: 0 }, lookX: 0, lookY: 0, fire: false, ads: false, sprint: false,
-  jump: false, crouch: false, crouchHeld: false, reload: false, swap: false, pause: false, slot: -1, tac: false, leth: false, ult: false, streak: false,
+  jump: false, crouch: false, crouchHeld: false, reload: false, swap: false, pause: false, slot: -1, tac: false, leth: false, ult: false, streak: false, melee: false, tacHeld: false, lethHeld: false,
   padName: '', padConnected: false, locked: false, lockFail: false,
 };
 const keys = {}; let mdx = 0, mdy = 0, mouseFire = false, mouseAds = false, wheel = 0;
-const edge = { jump: false, crouch: false, reload: false, swap: false, pause: false, slot: -1, tac: false, leth: false, ult: false, streak: false };
+const edge = { jump: false, crouch: false, reload: false, swap: false, pause: false, slot: -1, tac: false, leth: false, ult: false, streak: false, melee: false };
 let sprintToggle = false, padPrev = [], padLook = { x: 0, y: 0 };
-const touch = { move: { x: 0, y: 0 }, look: { x: 0, y: 0 }, fire: false, ads: false, sprint: false, use: false };
+const touch = { move: { x: 0, y: 0 }, look: { x: 0, y: 0 }, fire: false, ads: false, sprint: false, use: false, tac: false, leth: false };
 export const isTouch = matchMedia('(pointer:coarse)').matches && (navigator.maxTouchPoints > 0 || 'ontouchstart' in window);
 
 export function initInput(canvas, onMenuNav) {
   window.addEventListener('keydown', e => {
     if (e.target.closest && e.target.closest('input')) return;
-    if (G.state === 'play' && ['Space', 'KeyC', 'ControlLeft', 'Tab', 'KeyQ', 'KeyG', 'KeyZ', 'KeyX'].includes(e.code)) e.preventDefault();
+    if (G.state === 'play' && ['Space', 'KeyC', 'ControlLeft', 'Tab', 'KeyQ', 'KeyG', 'KeyZ', 'KeyX', 'KeyV'].includes(e.code)) e.preventDefault();
     if (!keys[e.code] && !e.repeat) {
       I.mode = 'kbm';
       if (e.code === 'Space') edge.jump = true; if (e.code === 'KeyC' || e.code === 'ControlLeft') edge.crouch = true;
-      if (e.code === 'KeyR') edge.reload = true; if (e.code === 'KeyQ') edge.tac = true; if (e.code === 'KeyG') edge.leth = true; if (e.code === 'KeyZ') edge.ult = true; if (e.code === 'KeyX') edge.streak = true; if (e.code === 'KeyE') edge.swap = true;
+      if (e.code === 'KeyR') edge.reload = true; if (e.code === 'KeyQ') edge.tac = true; if (e.code === 'KeyG') edge.leth = true; if (e.code === 'KeyZ') edge.ult = true; if (e.code === 'KeyX') edge.streak = true; if (e.code === 'KeyE') edge.swap = true; if (e.code === 'KeyV') edge.melee = true;
       if (e.code === 'Digit1') edge.slot = 0; if (e.code === 'Digit2') edge.slot = 1;
       if (e.code === 'Escape' || e.code === 'KeyP') edge.pause = true;
     }
@@ -58,7 +58,7 @@ function stick(x, y, curve) { const m = Math.hypot(x, y); if (m < DZ) return [0,
 // elke frame aanroepen
 export function pollInput(dt) {
   const S = G.settings;
-  I.tac = edge.tac; I.leth = edge.leth; I.ult = edge.ult; I.streak = edge.streak; edge.tac = edge.leth = edge.ult = edge.streak = false;
+  I.tac = edge.tac; I.leth = edge.leth; I.ult = edge.ult; I.streak = edge.streak; I.melee = edge.melee; edge.tac = edge.leth = edge.ult = edge.streak = edge.melee = false;
   I.jump = edge.jump; I.crouch = edge.crouch; I.reload = edge.reload; I.swap = edge.swap; I.pause = edge.pause; I.slot = edge.slot;
   edge.jump = edge.crouch = edge.reload = edge.swap = edge.pause = false; edge.slot = -1;
   // --- muis/toetsenbord ---
@@ -66,7 +66,7 @@ export function pollInput(dt) {
   if (keys.KeyW) my += 1; if (keys.KeyS) my -= 1; if (keys.KeyA) mx -= 1; if (keys.KeyD) mx += 1;
   const sens = 0.0022 * S.sens;
   let lx = mdx * sens, ly = mdy * sens; mdx = mdy = 0;
-  let fire = mouseFire, ads = mouseAds, sprint = !!(keys.ShiftLeft || keys.ShiftRight), crouchHeld = !!(keys.KeyC || keys.ControlLeft);
+  let fire = mouseFire, ads = mouseAds, sprint = !!(keys.ShiftLeft || keys.ShiftRight), crouchHeld = !!(keys.KeyC || keys.ControlLeft), tacHeld = !!keys.KeyQ, lethHeld = !!keys.KeyG;
   // --- controller ---
   const p = firstPad();
   if (p) {
@@ -92,7 +92,8 @@ export function pollInput(dt) {
       if (pressed(K.jump)) I.jump = true; if (pressed(K.crouch)) I.crouch = true;
       if (pressed(K.reload)) I.reload = true; if (pressed(K.swap)) I.swap = true; if (pressed(9)) I.pause = true;
       if (pressed(K.sprint)) sprintToggle = !sprintToggle;
-      if (pressed(K.tac)) I.tac = true; if (pressed(K.leth)) I.leth = true; if (pressed(K.ult)) I.ult = true; if (pressed(K.streak)) I.streak = true;
+      if (pressed(K.tac)) I.tac = true; if (pressed(K.leth)) I.leth = true; if (pressed(K.ult)) I.ult = true; if (pressed(K.streak)) I.streak = true; if (pressed(K.melee)) I.melee = true;
+      if (b(K.tac)) tacHeld = true; if (b(K.leth)) lethHeld = true; if (b(K.crouch)) crouchHeld = true;
       if (my < 0.3) sprintToggle = false;
       if (sprintToggle) sprint = true;
     } else if (I.capture) {
@@ -116,12 +117,12 @@ export function pollInput(dt) {
   if (isTouch) {
     if (touch.move.x || touch.move.y) { mx = touch.move.x; my = touch.move.y; }
     lx += touch.look.x * 0.0042 * S.touchSens; ly += touch.look.y * 0.0042 * S.touchSens; touch.look.x = touch.look.y = 0;
-    if (touch.fire) fire = true; if (touch.ads) ads = true; if (touch.sprint) sprint = true;
+    if (touch.fire) fire = true; if (touch.ads) ads = true; if (touch.sprint) sprint = true; if (touch.tac) tacHeld = true; if (touch.leth) lethHeld = true;
     if (touch.move.y > 0.88 && Math.hypot(touch.move.x, touch.move.y) > 0.92) sprint = true;
   }
   const m = Math.hypot(mx, my); if (m > 1) { mx /= m; my /= m; }
   I.move.x = mx; I.move.y = my; I.lookX = lx; I.lookY = ly * (I.mode === 'kbm' && S.invertY ? -1 : 1);
-  I.fire = fire; I.ads = ads; I.sprint = sprint; I.crouchHeld = crouchHeld;
+  I.fire = fire; I.ads = ads; I.sprint = sprint; I.crouchHeld = crouchHeld; I.tacHeld = tacHeld; I.lethHeld = lethHeld;
   // vasthouden om de bom te plaatsen/onschadelijk te maken: F, herlaadknop of de touch-herlaadknop
   I.use = !!(keys.KeyF || keys.KeyR) || !!(p && G.state === 'play' && p.buttons[S.padMap.reload] && p.buttons[S.padMap.reload].pressed) || touch.use;
 }
@@ -137,7 +138,7 @@ function setupTouch() {
   const zoneL = $('tzL'), zoneR = $('tzR'), joy = $('joy'), knob = $('knob');
   let jId = null, jx = 0, jy = 0, lId = null, lx = 0, ly = 0;
   const R = 56;
-  touchReset = () => { if (jId !== null || touch.move.x || touch.move.y) { jId = null; touch.move.x = touch.move.y = 0; knob.style.transform = ''; joy.classList.remove('on', 'sprint'); } lId = null; touch.fire = false; };
+  touchReset = () => { if (jId !== null || touch.move.x || touch.move.y) { jId = null; touch.move.x = touch.move.y = 0; knob.style.transform = ''; joy.classList.remove('on', 'sprint'); } lId = null; touch.fire = false; touch.tac = touch.leth = false; };
   zoneL.addEventListener('pointerdown', e => { e.preventDefault(); jId = e.pointerId; zoneL.setPointerCapture(e.pointerId); const r = tc.getBoundingClientRect(); jx = e.clientX; jy = e.clientY; joy.style.left = (e.clientX - r.left) + 'px'; joy.style.top = (e.clientY - r.top) + 'px'; joy.classList.add('on'); I.mode = 'touch'; });
   zoneL.addEventListener('pointermove', e => { if (e.pointerId !== jId) return; let dx = e.clientX - jx, dy = e.clientY - jy; const l = Math.hypot(dx, dy); if (l > R) { dx *= R / l; dy *= R / l; if (l > R * 1.6) { jx = e.clientX - dx * 1.0; jy = e.clientY - dy * 1.0; } } touch.move.x = dx / R; touch.move.y = -dy / R; knob.style.transform = `translate(${dx}px,${dy}px)`; joy.classList.toggle('sprint', touch.move.y > 0.88 && Math.hypot(touch.move.x, touch.move.y) > 0.92); });
   const endJ = e => { if (e.pointerId !== jId) return; jId = null; touch.move.x = touch.move.y = 0; knob.style.transform = ''; joy.classList.remove('on', 'sprint'); };
@@ -161,8 +162,9 @@ function setupTouch() {
   btn('tReload', () => { edge.reload = true; touch.use = true; }, () => { touch.use = false; });
   btn('tSwap', () => { edge.swap = true; });
   btn('tPause', () => { edge.pause = true; });
-  btn('tTac', () => { edge.tac = true; });
-  btn('tLeth', () => { edge.leth = true; });
+  btn('tTac', () => { edge.tac = true; touch.tac = true; }, () => { touch.tac = false; }, true);
+  btn('tLeth', () => { edge.leth = true; touch.leth = true; }, () => { touch.leth = false; }, true);
+  btn('tMelee', () => { edge.melee = true; });
   btn('tUlt', () => { edge.ult = true; });
   btn('tStreak', () => { edge.streak = true; });
 }

@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { G, V3, clamp, lerp, damp, rand, pick, angDiff, SHIELD } from './util.js';
 import { WEAPONS } from './guns.js';
 import { makeSoldier, setSoldierWeapon, CLIPS } from './models.js';
-import { fireBullet, makeNoise } from './combat.js';
+import { fireBullet, makeNoise, applyDamage } from './combat.js';
 import { shot, sfx } from './audio.js';
 import { muzzleFlash } from './fx.js';
 import { makeKit, mods, useTac, useLeth, useUlt, useStreak, activeC4 } from './abilities.js';
@@ -15,18 +15,22 @@ export const DIFF = {
   hard: { react: [0.26, 0.46], err: 3.8, settle: 0.5, turn: 6, spread: 1.3, burst: [4, 9], fov: 140 },
 };
 // speelstijlen: elk een eigen personage, uitrusting en gedrag
+// perks per speelstijl
+const BOT_PERKS = { rusher: ['taai', 'licht', 'stil'], camper: ['explo', 'vast', 'bewust'], sniper: ['masker', 'vast', 'spook'], flanker: ['taai', 'licht', 'stil'],
+  tactician: ['explo', 'snel', 'spotter'], medic: ['taai', 'snel', 'bewust'], hunter: ['aaseter', 'licht', 'spotter'], anchor: ['explo', 'hardline', 'bewust'],
+  sneak: ['taai', 'licht', 'spook'], allround: ['taai', 'snel', 'spotter'] };
 const BASE = { chase: 0.5, flank: 0.3, hold: 0, follow: 0, crouch: 0.25, strafe: 1, retreat: 0.3, hear: 36, tacUse: 0.4, lethUse: 0.4, aim: 1, push: false, coverReload: false, sprint: false };
 export const STYLES = {
-  rusher: { name: 'Bestormer', desc: 'rent recht op gevechten af', char: 'flits', w: ['mp5'], tac: 'stun', leth: 'semtex', chase: 0.95, flank: 0.15, crouch: 0.05, strafe: 1.3, retreat: 0, hear: 42, tacUse: 0.7, lethUse: 0.6, push: true, sprint: true },
-  camper: { name: 'Kampeerder', desc: 'ligt op de loer op een vaste plek', char: 'havik', w: ['m4', 'ak'], tac: 'smoke', leth: 'c4', chase: 0.1, flank: 0, hold: 1, holdPref: 'cover', holdTime: [25, 45], crouch: 0.85, strafe: 0.1, retreat: 0.35, hear: 26, tacUse: 0.3, lethUse: 0.5, coverReload: true, aim: 0.85 },
-  sniper: { name: 'Uitkijk', desc: 'houdt lange lijnen vanaf hoge plekken', char: 'havik', w: ['ak', 'm4'], tac: 'smoke', leth: 'knife', chase: 0.15, hold: 1, holdPref: 'high', holdTime: [20, 35], crouch: 0.5, strafe: 0.3, retreat: 0.4, hear: 30, aim: 0.7, coverReload: true },
-  flanker: { name: 'Flankeerder', desc: 'loopt om via tunnel en loopbruggen', char: 'flits', w: ['mp5', 'm4'], tac: 'flash', leth: 'frag', chase: 0.8, flank: 0.9, crouch: 0.1, retreat: 0.25, hear: 38, tacUse: 0.5, lethUse: 0.5, sprint: true },
+  rusher: { name: 'Bestormer', desc: 'rent recht op gevechten af', char: 'flits', w: ['mp5', 'vector', 'm870'], tac: 'stun', leth: 'semtex', chase: 0.95, flank: 0.15, crouch: 0.05, strafe: 1.3, retreat: 0, hear: 42, tacUse: 0.7, lethUse: 0.6, push: true, sprint: true },
+  camper: { name: 'Kampeerder', desc: 'ligt op de loer op een vaste plek', char: 'havik', w: ['m4', 'ak', 'rpk'], tac: 'smoke', leth: 'c4', chase: 0.1, flank: 0, hold: 1, holdPref: 'cover', holdTime: [25, 45], crouch: 0.85, strafe: 0.1, retreat: 0.35, hear: 26, tacUse: 0.3, lethUse: 0.5, coverReload: true, aim: 0.85 },
+  sniper: { name: 'Uitkijk', desc: 'houdt lange lijnen vanaf hoge plekken', char: 'havik', w: ['sks', 'sks', 'l96'], tac: 'smoke', leth: 'knife', chase: 0.15, hold: 1, holdPref: 'high', holdTime: [20, 35], crouch: 0.5, strafe: 0.3, retreat: 0.4, hear: 30, aim: 0.7, coverReload: true },
+  flanker: { name: 'Flankeerder', desc: 'loopt om via tunnel en loopbruggen', char: 'flits', w: ['mp5', 'vector', 'm4'], tac: 'flash', leth: 'frag', chase: 0.8, flank: 0.9, crouch: 0.1, retreat: 0.25, hear: 38, tacUse: 0.5, lethUse: 0.5, sprint: true },
   tactician: { name: 'Tacticus', desc: 'gooit eerst granaten, dan pas naar binnen', char: 'atlas', w: ['m4', 'ak'], tac: 'flash', leth: 'frag', chase: 0.6, flank: 0.4, crouch: 0.3, strafe: 0.8, retreat: 0.4, hear: 35, tacUse: 1, lethUse: 0.9, coverReload: true },
   medic: { name: 'Hospik', desc: 'blijft bij teamgenoten en geneest ze', char: 'atlas', w: ['mp5', 'm4'], tac: 'medic', leth: 'thermite', chase: 0.4, follow: 1, crouch: 0.2, strafe: 0.8, retreat: 0.45, hear: 32, tacUse: 0.8, coverReload: true },
   hunter: { name: 'Jager', desc: 'volgt elk geluid tot hij je vindt', char: 'havik', w: ['m4', 'mp5'], tac: 'stim', leth: 'knife', chase: 1, flank: 0.3, crouch: 0.15, retreat: 0.2, hear: 55, tacUse: 0.6, lethUse: 0.7, sprint: true },
-  anchor: { name: 'Verdediger', desc: 'houdt het midden vast', char: 'ram', w: ['ak', 'm4'], tac: 'smoke', leth: 'c4', chase: 0.25, hold: 1, holdPref: 'mid', holdTime: [15, 25], crouch: 0.4, strafe: 0.6, retreat: 0.4, hear: 30, coverReload: true },
-  sneak: { name: 'Sluiper', desc: 'piekt, schiet en verdwijnt weer', char: 'ram', w: ['m4', 'mp5'], tac: 'stim', leth: 'semtex', chase: 0.5, flank: 0.6, crouch: 0.5, strafe: 0.7, retreat: 0.6, hear: 35, coverReload: true },
-  allround: { name: 'Allrounder', desc: 'doet van alles een beetje', char: 'ram', w: ['m4', 'ak', 'mp5'], tac: 'stun', leth: 'frag', chase: 0.6, flank: 0.35, retreat: 0.3, hear: 38, tacUse: 0.5, lethUse: 0.5 },
+  anchor: { name: 'Verdediger', desc: 'houdt het midden vast', char: 'ram', w: ['rpk', 'ak'], tac: 'smoke', leth: 'c4', chase: 0.25, hold: 1, holdPref: 'mid', holdTime: [15, 25], crouch: 0.4, strafe: 0.6, retreat: 0.4, hear: 30, coverReload: true },
+  sneak: { name: 'Sluiper', desc: 'piekt, schiet en verdwijnt weer', char: 'ram', w: ['m4', 'mp5', 'sks'], quiet: true, tac: 'stim', leth: 'semtex', chase: 0.5, flank: 0.6, crouch: 0.5, strafe: 0.7, retreat: 0.6, hear: 35, coverReload: true },
+  allround: { name: 'Allrounder', desc: 'doet van alles een beetje', char: 'ram', w: ['m4', 'ak', 'mp5', 'vector', 'm870'], tac: 'stun', leth: 'frag', chase: 0.6, flank: 0.35, retreat: 0.3, hear: 38, tacUse: 0.5, lethUse: 0.5 },
 };
 for (const k in STYLES) STYLES[k] = Object.assign({ key: k }, BASE, STYLES[k]);
 
@@ -40,6 +44,7 @@ export class Bot {
     Object.assign(this, { isPlayer: false, name, team, pos: new V3(), vel: new V3(), yaw: 0, pitch: 0, hp: 100, alive: false, height: 1.75,
       kills: 0, deaths: 0, score: 0, lastHit: -9, streak: 0 });
     this.weaponKey = pick(st.w); this.mag = WEAPONS[this.weaponKey].mag;
+    this.perks = BOT_PERKS[styleKey] || ['taai', 'snel', 'spotter'];
     this.S = this.soldier = makeSoldier(team, this.weaponKey, st.char); G.scene.add(this.S.root); this.S.root.visible = false;
     makeKit(this, st.char, st.tac, st.leth);
     const m = this.S.mixer, A = this.act = {};
@@ -56,7 +61,7 @@ export class Bot {
   get D() { return DIFF[G.settings.diff] || DIFF.normal; }
   spawn(s) {
     this.pos.set(s.x, s.y, s.z); this.vel.set(0, 0, 0); this.yaw = this.lookYaw = s.yaw; this.pitch = 0; this.hp = 100; this.shield = SHIELD; this.alive = true; this.mag = WEAPONS[this.weaponKey].mag;
-    this.reloadT = -1; this.target = null; this.mem.clear(); this.path = null; this.goal = null; this.crouch = false; this.alert = 0; this.lastHit = -9;
+    this.reloadT = -1; this.trav = null; this.target = null; this.mem.clear(); this.path = null; this.goal = null; this.crouch = false; this.alert = 0; this.lastHit = -9;
     this.mode = null; this.hold = null; this.commit = null; this.pushUntil = 0;
     const S = this.S; S.root.visible = true; S.root.position.copy(this.pos); S.root.rotation.y = this.yaw + Math.PI;
     for (const d of this.act.death) { d.stop(); } this.act.reload.stop();
@@ -94,7 +99,7 @@ export class Bot {
     this.sense -= dt; if (this.sense <= 0) { this.sense = 0.12; if (blind) { this.target = null; this.seen = false; } else this.perceive(Dd); }
     this.think -= dt; if (this.think <= 0) { this.think = rand(0.28, 0.45); this.decide(); }
     this.alert = Math.max(0, this.alert - dt);
-    if (G.time - this.lastHit > 4 && this.hp < 100) this.hp = Math.min(100, this.hp + 40 * dt);
+    if (G.time - this.lastHit > (this.perks && this.perks.includes('taai') ? 2.5 : 4) && this.hp < 100) this.hp = Math.min(100, this.hp + 40 * dt);
     // --- richten ---
     const tg = this.target, eye = this.eye();
     let wantYaw = this.lookYaw, wantPitch = 0;
@@ -111,6 +116,12 @@ export class Bot {
     this.yaw += clamp(angDiff(this.yaw, wantYaw), -turn, turn); this.pitch += clamp(wantPitch - this.pitch, -turn, turn);
     // --- vuren ---
     if (this.reloadT >= 0) { this.reloadT -= dt; if (this.reloadT < 0) this.mag = WEAPONS[this.weaponKey].mag; }
+    // vlak bij een vijand: mesaanval in plaats van schieten
+    if (tg && !tg.isDrone && this.seen && G.time > this.reactAt && G.time > (this.meleeCd || 0) && Math.hypot(tg.pos.x - this.pos.x, tg.pos.z - this.pos.z) < 1.5 && Math.abs(tg.pos.y - this.pos.y) < 1) {
+      this.meleeCd = G.time + 1.1; this.nextShot = G.time + 0.5; sfx('throw', this.pos);
+      applyDamage(tg, 90, this, 'body', tg.pos.clone().sub(this.pos).normalize(), 'melee');
+    }
+    else if (this.reloadT >= 0) {}
     else if (tg && this.seen && G.time > this.reactAt && this.mag > 0) {
       const err = Math.abs(angDiff(this.yaw, wantYaw)) + Math.abs(wantPitch - this.pitch);
       if (err < 0.08 && G.time >= this.nextShot) this.fire(tg, Dd, md);
@@ -127,11 +138,11 @@ export class Bot {
   perceive(Dd) {
     const eye = this.eye(), fwdYaw = this.yaw; let best = null, bs = 1e9;
     // scanner van het eigen team: iedereen ongeveer bekend
-    if (G.scan && G.scan[this.team] > G.time && Math.random() < 0.15) for (const a of G.actors) if (a.alive && a.team !== this.team && !a.isDrone) { const m = this.mem.get(a); if (!m || G.time - m.t > 1.5) this.remember(a, false, 0.55); }
+    if (G.scan && G.scan[this.team] > G.time && Math.random() < 0.15) for (const a of G.actors) if (a.alive && a.team !== this.team && !a.isDrone && !(a.perks && a.perks.includes('spook'))) { const m = this.mem.get(a); if (!m || G.time - m.t > 1.5) this.remember(a, false, 0.55); }
     for (const a of G.actors) {
       if (!a.alive || a.team === this.team) continue;
       const head = a.isDrone ? a.pos.clone().add(new V3(0, 0.25, 0)) : new V3(a.pos.x, a.pos.y + a.height - 0.2, a.pos.z), d = head.clone().sub(eye), dist = d.length();
-      if (dist > 70) continue;
+      if (dist > (G.visRange || 70)) continue;
       const ang = Math.abs(angDiff(fwdYaw, Math.atan2(-d.x, -d.z)));
       const fov = (this.alert > 0 ? 200 : Dd.fov) * D / 2;
       const close = dist < 3.5;
@@ -172,7 +183,7 @@ export class Bot {
       else if (st.char === 'havik' && !tg && this.mem.size === 0) useUlt(this);
     }
     // killstreaks direct inzetten
-    if (k.streaks.length) { let pt = null; if (k.streaks[0] === 'air') { const m = this.freshest(10); pt = m ? m.pos.clone() : this.enemyCenter(); } useStreak(this, pt); }
+    if (k.streaks.length) { const m = this.freshest(10), pt = m ? m.pos.clone() : this.enemyCenter(); useStreak(this, pt); }
     // genezen
     if (k.tac.n > 0 && k.tac.key === 'stim' && this.hp < 50 && t - this.lastHit < 3) useTac(this);
     if (k.tac.n > 0 && k.tac.key === 'medic') {
@@ -287,7 +298,17 @@ export class Bot {
     }
     if (h.arrived) { this.crouch = Math.random() < st.crouch ? true : this.crouch; this.lookYaw = h.yaw + Math.sin(t * 0.45 + this.phase) * 0.55; }
   }
+  startTrav(n, m) { const l = n.links && n.links.get(m); if (!l) return false; this.trav = { pts: l.pts, i: 0, speed: l.speed, kind: l.kind }; if (l.kind === 'zip') sfx('zip', this.pos); return true; }
+  // ladder op/af of over een zipline
+  travel(dt) {
+    const T = this.trav, p = this.pos, q = T.pts[T.i], d = q.clone().sub(p), L = d.length(), step = T.speed * dt;
+    if (L <= step) { p.copy(q); T.i++; if (T.i >= T.pts.length) { this.trav = null; this.pi++; if (this.path && this.pi >= this.path.length) { this.path = null; this.think = 0; } } }
+    else p.addScaledVector(d, step / L);
+    if (L > 0.05 && Math.hypot(d.x, d.z) > 0.3) this.lookYaw = Math.atan2(-d.x, -d.z);
+    this.vel.set(0, 0, 0); this.vy = 0; this.height = 1.75; this.crouched = this.crouch = false; this.stuckT = 0; this.lastPos.copy(p);
+  }
   move(dt, Dd, md) {
+    if (this.trav) { this.travel(dt); return; }
     const W = G.world, p = this.pos, st = this.st; let wx = 0, wz = 0, speed = 0;
     const blind = this.flashUntil > G.time;
     if (blind) { const rx = Math.cos(this.yaw), rz = -Math.sin(this.yaw); wx = rx * Math.sin(G.time * 2 + this.phase); wz = rz * Math.sin(G.time * 2 + this.phase); speed = 1.2; }
@@ -298,9 +319,11 @@ export class Bot {
       if (Math.abs(g - p.y) > 0.5 || !W.clearAt(nx, p.y + 0.5, p.y + 1.6, nz, 0.3)) this.strafe *= -1;
       wx = rx * this.strafe; wz = rz * this.strafe; speed = this.crouch ? 0 : 2.6 * st.strafe;
       const dist = this.target.pos.distanceTo(p);
-      if ((st.push && dist > 6) || (dist > 30 && !this.crouch && !st.hold)) { const d = this.target.pos.clone().sub(p).setY(0).normalize(); wx += d.x * 0.9; wz += d.z * 0.9; speed = st.push ? 4.4 : 3.2; this.crouch = false; }
+      const wr = (WEAPONS[this.weaponKey].range || [20, 40])[1] * 0.85;
+      if ((st.push && dist > 6) || (dist > Math.min(30, wr) && !this.crouch && (!st.hold || dist > wr * 1.4))) { const d = this.target.pos.clone().sub(p).setY(0).normalize(); wx += d.x * 0.9; wz += d.z * 0.9; speed = st.push ? 4.4 : 3.2; this.crouch = false; }
       this.lookYaw = this.yaw;
     } else if (this.path && this.pi < this.path.length) {
+      if (this.pi > 0) { const pv = this.path[this.pi - 1], nx = this.path[this.pi]; if (pv.links && pv.links.has(nx) && Math.hypot(pv.x - p.x, pv.z - p.z) < 1.6 && Math.abs(pv.y - p.y) < 1) { this.startTrav(pv, nx); return; } }
       while (this.pi + 1 < this.path.length && Math.random() < 0.3 && W.walkable(p, this.path[this.pi + 1]) && Math.abs(this.path[this.pi + 1].y - p.y) < 0.3) this.pi++;
       const n = this.path[this.pi], dx = n.x - p.x, dz = n.z - p.z, L = Math.hypot(dx, dz);
       if (L < 0.45 && Math.abs(n.y - p.y) < 1.2) this.pi++;
@@ -324,26 +347,27 @@ export class Bot {
     if (p.y < -15) { this.alive = false; G.onKill(null, this, null, false); }
     this.height = this.crouch ? 1.2 : 1.75; this.crouched = this.crouch;
     const hs = Math.hypot(this.vel.x, this.vel.z); this.stepD = (this.stepD || 0) + hs * dt;
-    if (this.stepD > 2.1 && hs > 3) { this.stepD = 0; const d = p.distanceTo(G.cam.position); if (d < 18) sfx('step', p); if (hs > 5) makeNoise(this, 12); }
+    if (this.stepD > 2.1 && hs > 3) { this.stepD = 0; const d = p.distanceTo(G.cam.position); if (d < (this.perks && this.perks.includes('stil') ? 5 : 18)) sfx('step', p); if (hs > 5) makeNoise(this, 12); }
   }
   startReload(md) { this.reloadT = WEAPONS[this.weaponKey].reload * 1.1 / (md ? md.reload : 1); const a = this.act.reload; a.reset(); a.setEffectiveWeight(1); a.timeScale = CLIPS.Pistol_Reload.duration / this.reloadT; a.play(); }
   fire(tg, Dd, md) {
     const Wp = WEAPONS[this.weaponKey];
     this.mag--; this.burst++;
     const maxB = Wp.auto ? Math.round(rand(...Dd.burst)) : 1;
-    if (this.burst >= maxB) { this.burst = 0; this.nextShot = G.time + rand(0.22, 0.6) + (Wp.auto ? 0 : 0.15); } else this.nextShot = G.time + Wp.rate * 1.05 / md.rate;
+    if (this.burst >= maxB) { this.burst = 0; this.nextShot = Math.max(G.time + rand(0.22, 0.6) + (Wp.auto ? 0 : 0.15), G.time + Wp.rate * 1.1); } else this.nextShot = G.time + Wp.rate * 1.05 / md.rate;
     const eye = this.eye(); const cp = Math.cos(this.pitch);
     const f = new V3(-Math.sin(this.yaw) * cp, Math.sin(this.pitch), -Math.cos(this.yaw) * cp);
     const moving = Math.hypot(this.vel.x, this.vel.z) > 1;
     const spr = (Wp.spread[1] + 0.6 + (moving ? 0.6 : 0) + this.burst * 0.18) * Dd.spread * this.st.aim * (tg.isPlayer && tg.crouched ? 1.15 : 1) * (this.stunUntil > G.time ? 2.5 : 1) * D;
-    const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * Math.tan(spr);
     const right = new V3(Math.cos(this.yaw), 0, -Math.sin(this.yaw)), up = new V3().crossVectors(right, f);
-    const dir = f.clone().addScaledVector(right, Math.cos(a) * r).addScaledVector(up, Math.sin(a) * r).normalize();
+    const sd = sp => { const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * Math.tan(sp); return f.clone().addScaledVector(right, Math.cos(a) * r).addScaledVector(up, Math.sin(a) * r).normalize(); };
+    const dir = sd(spr);
     this.pitch += Wp.rec[0] * D * 0.35; this.yaw += (Wp.recBias + rand(-1, 1)) * Wp.rec[1] * D * 0.3;
     const muz = this.S.gun ? this.S.gun.userData.muzzleO.getWorldPosition(new V3()) : eye;
-    fireBullet(this, eye, dir, this.weaponKey, muz, Math.random() < 0.6);
-    muzzleFlash(muz, 0.55); shot(Wp.snd, this.pos);
-    makeNoise(this, 40);
+    if (Wp.pellets) { for (let i = 0; i < Wp.pellets; i++) fireBullet(this, eye, i ? sd(Math.max(spr, Wp.spread[1] * D)) : dir, this.weaponKey, muz, i < 2); }
+    else fireBullet(this, eye, dir, this.weaponKey, muz, Math.random() < 0.6);
+    this.quiet = !!this.st.quiet; muzzleFlash(muz, this.quiet ? 0.25 : 0.55); shot(Wp.snd, this.pos, this.quiet);
+    makeNoise(this, this.quiet ? 15 : 40);
     this.lastShot = G.time;
   }
   animate(dt) {

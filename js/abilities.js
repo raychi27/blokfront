@@ -7,6 +7,9 @@ import { applyDamage, traceShot, fireBullet } from './combat.js';
 import { sfx, shot } from './audio.js';
 import { TEXS, flashLight, spark, puff, impact, muzzleFlash } from './fx.js';
 import { rumble } from './input.js';
+import { hasPerk } from './progress.js';
+import { breakGlassNear, barrelsNear, updateProps, clearProps, initProps } from './props.js';
+import { runStreak, initStreaks, updateStreaks, clearStreaks, STREAK_NAMES, endCtrl } from './streaks.js';
 
 // ---------------- definities ----------------
 export const CHARS = {
@@ -35,10 +38,18 @@ export const LETHS = {
 };
 export const STREAKS = [
   { key: 'scan', name: 'Scanner', kills: 3, icon: '◬', desc: 'Toont vijanden 25 s op de minikaart' },
-  { key: 'air', name: 'Luchtaanval', kills: 5, icon: '✈', desc: 'Bombardement waar je naar kijkt' },
+  { key: 'mortar', name: 'Mortiersalvo', kills: 4, icon: '⊕', desc: 'Kies op de kaart 3 plekken voor een inslag' },
+  { key: 'rcxd', name: 'Autobom', kills: 4, icon: '⛟', desc: 'Bestuur zelf een autootje en laat het ontploffen' },
+  { key: 'napalm', name: 'Napalm', kills: 5, icon: '🔥', desc: 'Kies op de kaart een strook die 7 s brandt' },
+  { key: 'turret', name: 'Wachtgeschut', kills: 5, icon: '⛫', desc: 'Geschut dat 75 s op vijanden schiet' },
+  { key: 'missile', name: 'Bestuurbare raket', kills: 6, icon: '➶', desc: 'Stuur zelf een raket vanuit de lucht naar beneden' },
   { key: 'drone', name: 'Gevechtsdrone', kills: 7, icon: '⌖', desc: 'Drone die 30 s met je meevecht' },
+  { key: 'heli', name: 'Helikopter', kills: 8, icon: '🚁', desc: 'Cirkelt 45 s boven de map en schiet vijanden neer' },
+  { key: 'gunship', name: 'Hemelkanon', kills: 10, icon: '✈', desc: 'Zit 30 s in een vliegtuig en schiet zelf naar beneden' },
 ];
-export function itemName(k) { return (WEAPONS[k] && WEAPONS[k].name) || (LETHS[k] && LETHS[k].name) || (k === 'air' ? 'Luchtaanval' : k === 'thermite' ? 'Thermiet' : '') || ''; }
+export const streakCost = (a, s) => Math.max(2, s.kills - (hasPerk(a, 'hardline') ? 1 : 0));
+export const streakSet = a => a.streakSet || ['scan', 'mortar', 'napalm'];
+export function itemName(k) { return (WEAPONS[k] && WEAPONS[k].name) || (LETHS[k] && LETHS[k].name) || (k === 'air' ? 'Luchtaanval' : k === 'thermite' ? 'Thermiet' : k === 'melee' ? 'Mes' : k === 'takedown' ? 'Takedown' : k === 'barrel' ? 'Vat' : k === 'crane' ? 'Kraan' : STREAK_NAMES[k] || '') || ''; }
 
 // ---------------- uitrusting per actor ----------------
 export function makeKit(a, char, tac, leth) {
@@ -58,6 +69,7 @@ export function mods(a) {
   if (k.char === 'flits') { m.speed *= 1.12; if (ult) { m.speed *= 1.3; m.ads = 1.5; } }
   if (k.char === 'ram') { m.reload *= 1.35; if (ult) { m.reload *= 2.2; m.rate = 1.3; m.dmg = 1.25; } }
   if (k.char === 'atlas') m.regen = ult ? 60 : 1 / 0.55;
+  if (hasPerk(a, 'snel')) m.reload *= 1.3; if (hasPerk(a, 'licht')) m.speed *= 1.06;
   if (a.stimUntil > t) m.speed *= 1.15;
   if (a.stunUntil > t) { m.speed *= 0.5; m.look = 0.35; m.ads = 0.5; }
   return m;
@@ -81,7 +93,7 @@ export function onKillCredit(a) {
   if (k.ultUntil <= G.time) k.ult = Math.min(1, k.ult + 0.12);
   k.streak++;
   if (G.match && G.match.def && G.match.def.noStreaks) return;
-  for (const s of STREAKS) if (k.streak >= s.kills && !k.earned.has(s.key)) { k.earned.add(s.key); k.streaks.push(s.key); if (a === G.player) { sfx('streak'); G.onStreakEarned && G.onStreakEarned(s); } }
+  for (const s of STREAKS) if (streakSet(a).includes(s.key) && k.streak >= streakCost(a, s) && !k.earned.has(s.key)) { k.earned.add(s.key); k.streaks.push(s.key); if (a === G.player) { sfx('streak'); G.onStreakEarned && G.onStreakEarned(s); } }
 }
 
 // ---------------- gebruik ----------------
@@ -94,14 +106,16 @@ export function useUlt(a) {
   return true;
 }
 // werp-richting: speler gooit vanuit de camera, bot mikt een boog naar een punt
-function throwVel(a, point) {
+export const throwGrav = k => k === 'knife' ? 7 : 14;
+export function throwVel(a, point, key) {
   if (a === G.player) {
-    const f = a.forward(); return f.multiplyScalar(17).add(new V3(0, 3.2, 0)).add(new V3(a.vel.x * 0.5, 0, a.vel.z * 0.5));
+    const f = a.forward(), knife = key === 'knife';
+    return f.multiplyScalar(knife ? 36 : 22).add(new V3(0, knife ? 1.2 : 4, 0)).add(new V3(a.vel.x * 0.5, 0, a.vel.z * 0.5));
   }
   const o = a.eye(), d = point.clone().sub(o), h = Math.hypot(d.x, d.z), T = clamp(h / 13, 0.45, 1.5);
   return new V3(d.x / T, (d.y + 0.5 * 14 * T * T) / T, d.z / T);
 }
-function throwOrigin(a) {
+export function throwOrigin(a) {
   if (a === G.player) { const f = a.forward(); return G.cam.position.clone().addScaledVector(f, 0.5).add(new V3(0, -0.12, 0)); }
   return a.eye().add(new V3(0, 0.1, 0));
 }
@@ -110,7 +124,7 @@ export function useTac(a, point) {
   const s = a.kit && a.kit.tac; if (!s || s.n < 1 || !a.alive) return false;
   s.n--; stat(s.key);
   if (s.key === 'stim') { a.hp = 100; a.stimUntil = G.time + 3; a.lastHit = -9; sfx('stim', a === G.player ? null : a.pos); if (a === G.player) G.onStim && G.onStim(); return true; }
-  spawnThrowable(a, s.key, throwOrigin(a), throwVel(a, point)); sfx('pin', a === G.player ? null : a.pos);
+  spawnThrowable(a, s.key, throwOrigin(a), throwVel(a, point, s.key)); sfx('pin', a === G.player ? null : a.pos);
   if (a === G.player) a.throwAnim && a.throwAnim();
   return true;
 }
@@ -120,22 +134,20 @@ export function useLeth(a, point) {
   if (s.key === 'c4' && k.c4.length) { for (const c of k.c4.splice(0)) c.fuse = 0.05; sfx('beep', a.pos); return true; }
   if (s.n < 1) return false;
   s.n--; stat(s.key);
-  const v = throwVel(a, point); if (s.key === 'knife') v.multiplyScalar(a === G.player ? 2.1 : 1).y -= a === G.player ? 4 : 0;
+  const v = throwVel(a, point, s.key);
   if (s.key === 'knife' && a !== G.player) { const d = point.clone().sub(a.eye()).normalize(); v.copy(d.multiplyScalar(36)).add(new V3(0, 1.2, 0)); }
   spawnThrowable(a, s.key, throwOrigin(a), v); sfx(s.key === 'knife' ? 'knife' : 'pin', a === G.player ? null : a.pos);
   if (a === G.player) a.throwAnim && a.throwAnim();
   return true;
 }
 export function useStreak(a, point) {
-  const k = a.kit; if (!k || !k.streaks.length || !a.alive) return false;
-  const key = k.streaks.shift(); stat('ks_' + key);
+  const k = a.kit; if (!k || !k.streaks.length || !a.alive || G.ctrl) return false;
+  const key = k.streaks.shift();
   if (key === 'scan') { G.scan = G.scan || [0, 0]; G.scan[a.team] = G.time + 25; G.onStreakUsed && G.onStreakUsed(a, 'Scanner'); }
-  else if (key === 'air') {
-    let target = point;
-    if (!target && a === G.player) { const f = a.forward(), h = G.world.ray(G.cam.position, f, 120, false); target = h ? h.point : G.cam.position.clone().addScaledVector(f, 60); }
-    if (!target) target = G.world.hotspots[0].clone();
-    airstrike(a, target); G.onStreakUsed && G.onStreakUsed(a, 'Luchtaanval');
-  } else if (key === 'drone') { spawnDrone(a); G.onStreakUsed && G.onStreakUsed(a, 'Gevechtsdrone'); }
+  else if (key === 'drone') { spawnDrone(a); G.onStreakUsed && G.onStreakUsed(a, 'Gevechtsdrone'); }
+  else if (key === 'air') { airstrike(a, point || G.world.hotspots[0].clone()); }
+  else if (!runStreak(a, key, point)) { k.streaks.unshift(key); return false; }
+  stat('ks_' + key);
   sfx('streak', a === G.player ? null : a.pos);
   return true;
 }
@@ -150,12 +162,18 @@ function meshFor(kind) {
   else if (kind === 'c4') { g.add(new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.05, 0.1), mat('#6b6a55'))); const l = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.012, 0.02), mat('#000', '#ff2020', 3)); l.position.set(0.05, 0.03, 0); g.add(l); g.userData.light = l; }
   else if (kind === 'knife') { const b = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.025, 0.16), mat('#cfd6de')); b.position.z = -0.08; g.add(b); const h = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.022, 0.09), mat('#222')); h.position.z = 0.04; g.add(h); }
   else if (kind === 'thermite') { g.add(cyl(0.03, 0.1, mat('#7a3a10', '#ff6a00', 0.8))); }
+  else if (kind === 'rocket') { const w = mat('#5a6248'); const c = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.18, 10), w); c.rotation.x = -Math.PI / 2; c.position.z = -0.12; g.add(c); const b = cyl(0.045, 0.16, w); b.rotation.x = Math.PI / 2; g.add(b);
+    const fl = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), new THREE.MeshBasicMaterial({ color: '#ffb040', toneMapped: false })); fl.position.z = 0.12; fl.scale.set(1, 1, 2.2); g.add(fl); }
   else if (kind === 'medic') { g.add(new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 8), mat('#103a20', '#5bff8a', 2.5))); }
   else { const c = { flash: '#c8c8c8', stun: '#d8b030', smoke: '#5a6a5a' }[kind]; g.add(cyl(0.032, 0.11, mat(c))); const t = cyl(0.012, 0.025, mat('#888')); t.position.y = 0.065; g.add(t); }
   g.traverse(o => { if (o.isMesh) o.castShadow = true; });
   return g;
 }
-const FUSE = { frag: 2.4, semtex: 2.0, c4: 999, knife: 6, thermite: 0.2, flash: 1.2, stun: 1.2, smoke: 1.0, medic: 0.7 };
+function rocketPuff(p) { puff(p.clone(), '#cfcac0', 0.22, 0.9, 0.12); }
+export function fireRocket(owner, pos, dir) {
+  const o = spawnThrowable(owner, 'rocket', pos, dir.clone().multiplyScalar(62)); o.mesh.lookAt(pos.clone().add(dir)); return o;
+}
+const FUSE = { rocket: 6, frag: 2.4, semtex: 2.0, c4: 999, knife: 6, thermite: 0.2, flash: 1.2, stun: 1.2, smoke: 1.0, medic: 0.7 };
 const STICKY = new Set(['semtex', 'c4', 'thermite', 'knife']);
 function spawnThrowable(owner, kind, pos, vel) {
   const mesh = meshFor(kind); mesh.position.copy(pos); scene.add(mesh);
@@ -167,9 +185,17 @@ function spawnThrowable(owner, kind, pos, vel) {
 const tmp = new V3(), dir = new V3();
 function stepThrowable(o, dt) {
   o.t += dt;
+  if (o.kind === 'rocket') {
+    o.vel.y -= 1.5 * dt; const len = o.vel.length() * dt; dir.copy(o.vel).normalize();
+    const h = traceShot({ team: o.team }, o.pos, dir, len + 0.1), wh = h.actor ? null : G.world.ray(o.pos, dir, len + 0.05, false);
+    if (h.actor || wh || o.t > 5) { if (wh) o.pos.copy(wh.point).addScaledVector(wh.normal, 0.2); else if (h.actor) o.pos.copy(h.point); detonate(o); return; }
+    o.pos.addScaledVector(o.vel, dt); o.mesh.position.copy(o.pos); o.mesh.lookAt(tmp.copy(o.pos).add(o.vel));
+    if ((o.beep -= dt) <= 0) { o.beep = 0.03; rocketPuff(o.pos); }
+    return;
+  }
   if (o.stuckTo) { if (!o.stuckTo.alive && o.kind !== 'knife') { o.stuckTo = null; } else if (o.stuckTo) o.pos.copy(o.stuckTo.pos).add(o.off); }
   else if (!o.stuck) {
-    o.vel.y -= (o.kind === 'knife' ? 7 : 14) * dt;
+    o.vel.y -= throwGrav(o.kind) * dt;
     const len = o.vel.length() * dt;
     if (len > 1e-5) {
       dir.copy(o.vel).normalize();
@@ -207,6 +233,7 @@ function detonate(o) {
   o.done = true; const p = o.pos.clone().add(o.normal ? o.normal.clone().multiplyScalar(0.15) : new V3(0, 0.15, 0));
   if (o.kind === 'c4') { const l = o.owner.kit.c4; const i = l.indexOf(o); if (i >= 0) l.splice(i, 1); }
   switch (o.kind) {
+    case 'rocket': explode(p, o.owner, 5.5, 175, 'rpg', 1.4); break;
     case 'frag': explode(p, o.owner, 6, 150, 'frag'); break;
     case 'semtex': explode(p, o.owner, 5, 150, 'semtex'); break;
     case 'c4': explode(p, o.owner, 6.5, 200, 'c4', 1.4); break;
@@ -233,14 +260,14 @@ export function explosionFx(p, s = 1) {
   const g = G.world.groundAt(p.x, p.z, 0.1, p.y + 0.3); if (g > -40 && p.y - g < 1.5) { d.rotation.x = -Math.PI / 2; d.position.set(p.x, g + 0.02, p.z); scene.add(d); effects.push({ kind: 'decal', m: d, t: 0, life: 25 }); }
 }
 export function explode(p, owner, radius, maxDmg, key, s = 1) {
-  explosionFx(p, s); sfx('boom', p);
+  explosionFx(p, s); sfx('boom', p); breakGlassNear(p, radius * 0.8); barrelsNear(p, radius, owner && owner.neutral ? null : owner);
   const P = G.player, dp = P ? P.pos.distanceTo(p) : 99;
   if (P && dp < 30) { P.shake = Math.max(P.shake || 0, (1 - dp / 30) * 0.6 * s); rumble(1 - dp / 30, 1 - dp / 30, 350); }
   for (const a of G.actors) {
     if (!a.alive) continue; if (a.team === owner.team && a !== owner) continue;
     const c = new V3(a.pos.x, a.pos.y + (a.height || 1) * 0.5, a.pos.z), d = c.distanceTo(p); if (d > radius) continue;
     const L = G.world.losRaw || G.world.los; if (!L(p, c) && !L(p, new V3(a.pos.x, a.pos.y + (a.height || 1) - 0.2, a.pos.z))) continue;
-    const dmg = maxDmg * Math.pow(1 - d / radius, 0.7) * (a === owner ? 0.5 : 1);
+    const dmg = maxDmg * Math.pow(1 - d / radius, 0.7) * (a === owner ? 0.5 : 1) * (hasPerk(a, 'explo') ? 0.5 : 1);
     if (dmg > 3) applyDamage(a, dmg, owner, 'body', c.clone().sub(p).normalize(), key);
   }
   for (const n of G.bots) if (n.alive && n.pos.distanceTo(p) < 30 && n.hear) n.hear(owner);
@@ -253,7 +280,7 @@ function flashbang(p, owner) {
     const eye = a === G.player ? G.cam.position.clone() : (a.eye ? a.eye() : a.pos), d = eye.distanceTo(p); if (d > 22 || !G.world.los(p, eye)) continue;
     let face = 1; if (a === G.player) { const f = a.forward(); face = clamp((f.dot(p.clone().sub(eye).normalize()) + 0.4) / 1.2, 0.15, 1); }
     else { const yaw = Math.atan2(-(p.x - a.pos.x), -(p.z - a.pos.z)); face = Math.abs(((yaw - a.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI) < 1.2 ? 1 : 0.4; }
-    const amt = face * (1 - d / 24); const dur = 0.8 + 3.2 * amt;
+    const amt = face * (1 - d / 24) * (hasPerk(a, 'masker') ? 0.5 : 1); const dur = (0.8 + 3.2 * amt) * (hasPerk(a, 'masker') ? 0.35 : 1);
     a.flashUntil = Math.max(a.flashUntil || 0, G.time + dur); a.flashAmt = Math.max(amt, (a.flashUntil > G.time ? a.flashAmt || 0 : 0));
     if (a === G.player) { sfx('ring'); G.onFlashed && G.onFlashed(amt); }
     else if (a.target) { a.target = null; }
@@ -265,7 +292,7 @@ function stungren(p, owner) {
   for (const a of G.actors) {
     if (!a.alive || a.isDrone || (a.team === owner.team && a !== owner)) continue;
     const c = new V3(a.pos.x, a.pos.y + 1.2, a.pos.z); if (c.distanceTo(p) > 7.5 || !G.world.los(p, c)) continue;
-    a.stunUntil = G.time + 3.8; if (a === G.player) G.onStunned && G.onStunned();
+    a.stunUntil = G.time + (hasPerk(a, 'masker') ? 1.2 : 3.8); if (a === G.player) G.onStunned && G.onStunned();
   }
 }
 function smokeCloud(p) {
@@ -351,10 +378,31 @@ function updateDrone(d, dt) {
 }
 
 // ---------------- per frame ----------------
-export function initAbilities(sc) { scene = sc; }
+export function initAbilities(sc) { scene = sc; initStreaks(sc); initProps(sc); }
+// Aaseter: munitiedoos op de plek waar een vijand viel
+const pickups = [];
+export function dropAmmo(p) {
+  const g = new THREE.Group(), b = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.2, 0.22), mat('#4a5a34')); b.position.y = 0.1; g.add(b);
+  const l = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.04, 0.24), mat('#222', '#ffd166', 1.2)); l.position.y = 0.21; g.add(l);
+  const y = G.world.groundAt(p.x, p.z, 0.2, p.y + 0.5); g.position.set(p.x, y > -40 ? y : p.y, p.z); scene.add(g); pickups.push({ g, t: 0 });
+}
+function updatePickups(dt) {
+  const P = G.player;
+  for (let i = pickups.length - 1; i >= 0; i--) {
+    const k = pickups[i]; k.t += dt; k.g.rotation.y += dt * 1.5;
+    const take = P && P.alive && P.pos.distanceTo(k.g.position) < 1.6;
+    if (take) {
+      for (const sl of P.slots) sl.reserve = Math.min(sl.reserve + sl.W.mag, (sl.W.reserve ?? sl.W.mag * 4) + sl.W.mag * 2);
+      if (P.kit && Math.random() < 0.4 && P.kit.leth.n < P.kit.leth.max) P.kit.leth.n++;
+      sfx('magin'); G.onPickup && G.onPickup();
+    }
+    if (take || k.t > 25) { scene.remove(k.g); pickups.splice(i, 1); }
+  }
+}
 // rook blokkeert zicht: per map opnieuw aanhaken
 export function hookWorld(W) { const los0 = W.los.bind(W); W.losRaw = los0; W.los = (a, b) => los0(a, b) && !smokeBlocks(a, b); }
 export function updateAbilities(dt) {
+  updatePickups(dt); updateStreaks(dt); updateProps(dt);
   for (let i = G.timers.length - 1; i >= 0; i--) if (G.time >= G.timers[i].at) { const t = G.timers.splice(i, 1)[0]; t.fn(); }
   for (const o of objs) { const n = Math.max(1, Math.ceil(dt / 0.012)); for (let k = 0; k < n && !o.done; k++) stepThrowable(o, dt / n); }
   for (let i = objs.length - 1; i >= 0; i--) if (objs[i].done) { scene.remove(objs[i].mesh); objs.splice(i, 1); }
@@ -383,7 +431,7 @@ export function updateAbilities(dt) {
   }
 }
 export function clearAbilities() {
-  for (const o of objs) scene.remove(o.mesh); objs.length = 0;
+  clearStreaks(); clearProps(); for (const o of objs) scene.remove(o.mesh); objs.length = 0; for (const k of pickups) scene.remove(k.g); pickups.length = 0;
   for (const d of drones) { scene.remove(d.mesh); const i = G.actors.indexOf(d); if (i >= 0) G.actors.splice(i, 1); } drones.length = 0;
   for (const s of G.smokes) for (const sp of s.sprites) scene.remove(sp); G.smokes.length = 0;
   for (const e of effects) { if (e.m) scene.remove(e.m); if (e.f) { scene.remove(e.f.light); for (const s of e.f.sprites) scene.remove(s); } } effects.length = 0;

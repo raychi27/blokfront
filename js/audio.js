@@ -87,6 +87,7 @@ export function sfx(name, pos) {
     case 'empty': tn(o, t, 1400, 1300, 0.03, 0.1, 'square'); break;
     case 'swap': nz(o, t, 2000, 0.08, 0.12, 'bandpass', 1); break;
     case 'shell': tn(o, t, 4000 + rand(0, 1500), 3500, 0.05, 0.03 * v, 'triangle'); break;
+    case 'heli': for (let i = 0; i < 4; i++) nz(o, t + i * 0.11, 160, 0.07, 0.25 * v, 'lowpass'); break;
     case 'boom': nz(o, t, 250, 1.6, 0.9 * v); nz(o, t, 1500, 0.4, 0.5 * v); tn(o, t, 70, 25, 1.2, 0.6 * v); break;
     case 'ui': tn(o, t, 900, 900, 0.05, 0.05, 'triangle'); break;
     case 'win': [523, 659, 784, 1047].forEach((f, i) => tn(o, t + i * 0.13, f, f, 0.22, 0.08, 'triangle')); break;
@@ -105,8 +106,15 @@ export function sfx(name, pos) {
     case 'streak': [440, 554, 659, 880].forEach((f, i) => tn(o, t + i * 0.09, f, f, 0.16, 0.08, 'square')); break;
     case 'jet': nz(o, t, 600, 2.2, 0.6, 'bandpass', 0.5); tn(o, t, 300, 120, 2, 0.15, 'sawtooth'); break;
     case 'knife': nz(o, t, 4000, 0.12, 0.18, 'bandpass', 4); break;
+    case 'glass': nz(o, t, 5200, 0.35, 0.45 * v, 'highpass'); for (let i = 0; i < 5; i++) tn(o, t + 0.03 + i * 0.045, 2600 + rand(0, 2400), 2000, 0.07, 0.05 * v, 'triangle'); break;
+    case 'zip': nz(o, t, 2400, 0.6, 0.12 * v, 'bandpass', 2); break;
     case 'burn': nz(o, t, 700, 0.5, 0.2 * v, 'lowpass'); break;
     case 'smoke': nz(o, t, 1200, 1.4, 0.3 * v, 'bandpass', 0.7); break;
     case 'drone': tn(o, t, 180, 220, 0.6, 0.05 * v, 'sawtooth'); break;
+    case 'alarm': tn(o, t, 620, 880, 0.45, 0.07 * v, 'square'); tn(o, t + 0.5, 880, 620, 0.45, 0.07 * v, 'square'); break;
+    case 'wind': nz(o, t, 420, 2.6, 0.22 * v, 'bandpass', 0.6); break;
+    case 'power': tn(o, t, 220, 40, 1.2, 0.18 * v, 'sawtooth'); nz(o, t, 300, 0.4, 0.3 * v, 'lowpass'); break;
+    case 'thunder': nz(o, t, 140, 2.8, 0.9 * v, 'lowpass'); nz(o, t + 0.1, 600, 0.4, 0.4 * v, 'lowpass'); break;
+    case 'horn': tn(o, t, 110, 108, 2.2, 0.22 * v, 'sawtooth'); tn(o, t, 165, 162, 2.2, 0.12 * v, 'sawtooth'); break;
   }
 }

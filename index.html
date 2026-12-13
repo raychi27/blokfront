@@ -36,6 +36,15 @@ h2{margin:0 0 6px;font-size:22px;letter-spacing:.18em;font-weight:800}
 #padBadge.on{color:#bff3c9;border:1px solid rgba(120,255,160,.35)}
 .hint2{font-size:12px;color:var(--dim);line-height:1.5}
 .scroll{overflow:auto;-webkit-overflow-scrolling:touch;padding-right:4px}
+.lvltag{font-size:13px;color:var(--acc);letter-spacing:.08em;margin-left:8px}
+.gsb{font-size:14px;padding:10px 14px}.gsb small{display:inline;margin-left:8px}
+.card.lock{opacity:.45}.card.lock b::after{content:" 🔒"}.card .lv{font-size:10px;color:var(--acc);font-weight:800;letter-spacing:.08em;display:block;margin-top:2px}
+.gslvl{font-size:13px;color:var(--dim);margin:-4px 0 8px}.gslvl .bar{height:6px;background:#ffffff22;border-radius:3px;margin-top:5px;overflow:hidden}.gslvl .bar i{display:block;height:100%;background:var(--acc)}
+.gsstats{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:2px 16px;margin-bottom:10px}
+.gsstats .st span{width:96px}.gsstats .st em{font-style:normal;width:34px;text-align:right}.gsstats .st .bw{flex:1;height:5px;background:#ffffff18;border-radius:3px;position:relative;overflow:hidden}
+.gsstats .st .bw i{position:absolute;left:0;top:0;bottom:0}.gsstats .st .bw i.up{background:#59e38a}.gsstats .st .bw i.dn{background:#ff6a5a}
+.slotrow .hint2{margin:6px 0 4px}.slotrow .cards{grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}
+.perkrow .cards{grid-template-columns:repeat(auto-fill,minmax(180px,1fr))}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
 .card b{font-size:18px}.card.sel{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc)}.card.sel b::after{content:" ✓";color:var(--acc)}
 .st{display:flex;align-items:center;gap:6px;font-size:10px;color:var(--dim);margin-top:5px;font-weight:600}.st span{width:72px}.st i{height:4px;background:var(--blue);border-radius:2px;display:block}
@@ -52,6 +61,11 @@ body.playing #hud{display:block}
 #mini{position:absolute;top:max(10px,env(safe-area-inset-top));left:max(10px,env(safe-area-inset-left));border-radius:50%}
 #feed{position:absolute;top:max(12px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));display:flex;flex-direction:column;align-items:flex-end;gap:4px;font-size:13px}
 .kf{background:rgba(0,0,0,.45);padding:4px 10px;border-radius:6px;transition:opacity .5s}.kf.me{background:rgba(60,50,10,.6);box-shadow:inset 0 0 0 1px rgba(255,209,102,.4)}.kf i{color:var(--dim);font-style:normal;margin:0 4px}.kf.out{opacity:0}
+#scope{position:absolute;inset:0;display:none;pointer-events:none;background:radial-gradient(circle at center,transparent 0,transparent 36vmin,rgba(0,0,0,.55) 36.4vmin,#000 37.5vmin)}
+#scope::before{content:'';position:absolute;left:50%;top:0;bottom:0;width:1.5px;margin-left:-.75px;background:linear-gradient(#000 0,#000 calc(50% - 9vmin),rgba(0,0,0,.85) calc(50% - 9vmin),rgba(0,0,0,.85) calc(50% - 1vmin),transparent calc(50% - 1vmin),transparent calc(50% + 1vmin),rgba(0,0,0,.85) calc(50% + 1vmin))}
+#scope::after{content:'';position:absolute;top:50%;left:0;right:0;height:1.5px;margin-top:-.75px;background:linear-gradient(90deg,#000 0,#000 calc(50% - 9vmin),rgba(0,0,0,.85) calc(50% - 9vmin),rgba(0,0,0,.85) calc(50% - 1vmin),transparent calc(50% - 1vmin),transparent calc(50% + 1vmin),rgba(0,0,0,.85) calc(50% + 1vmin))}
+#scope b{position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px 0 0 -2px;border-radius:50%;background:#ff3030;box-shadow:0 0 4px #f00}
+body.scoped #scope{display:block}body.scoped #cross{opacity:0!important}
 #cross{position:absolute;left:50%;top:50%;--g:10px;transition:opacity .1s}
 #cross i{position:absolute;background:#fff;box-shadow:0 0 2px #000;border-radius:1px}
 #cross i:nth-child(1){width:2px;height:9px;left:-1px;top:calc(-1 * var(--g) - 9px)}#cross i:nth-child(2){width:2px;height:9px;left:-1px;top:var(--g)}
@@ -61,6 +75,7 @@ body.playing #hud{display:block}
 #hitm::before,#hitm::after{content:"";position:absolute;left:50%;top:0;width:2px;height:100%;margin-left:-1px;background:linear-gradient(#fff 0 32%,transparent 32% 68%,#fff 68%);transform:rotate(45deg)}#hitm::after{transform:rotate(-45deg)}
 #hitm.show{animation:hm .25s ease-out}#hitm.head::before,#hitm.head::after{background:linear-gradient(#ffd166 0 32%,transparent 32% 68%,#ffd166 68%)}#hitm.kill::before,#hitm.kill::after{background:linear-gradient(#ff3b30 0 36%,transparent 36% 64%,#ff3b30 64%)}#hitm.kill{animation:hm .45s ease-out}
 @keyframes hm{0%{opacity:1;transform:scale(1.35)}100%{opacity:0;transform:scale(1)}}
+#dmgs .aware{position:absolute;left:50%;top:50%;width:min(52vh,400px);height:min(52vh,400px);border-radius:50%;border-top:5px solid rgba(255,200,40,.9);display:none;mask:linear-gradient(90deg,transparent 38%,#000 46% 54%,transparent 62%);-webkit-mask:linear-gradient(90deg,transparent 38%,#000 46% 54%,transparent 62%)}
 #dmgs .dmg{position:absolute;left:50%;top:50%;width:min(46vh,360px);height:min(46vh,360px);border-radius:50%;border-top:6px solid rgba(255,40,30,.85);filter:blur(1px);animation:df 1.3s forwards;mask:linear-gradient(90deg,transparent 30%,#000 45% 55%,transparent 70%);-webkit-mask:linear-gradient(90deg,transparent 30%,#000 45% 55%,transparent 70%)}
 @keyframes df{0%{opacity:1}100%{opacity:0}}
 #vig{position:absolute;inset:0;background:radial-gradient(ellipse at center,transparent 45%,rgba(150,0,0,.75));opacity:0}
@@ -90,6 +105,7 @@ table.board{border-collapse:collapse;min-width:min(330px,44vw);background:var(--
 .board th,.board td{padding:8px 12px;text-align:right}.board th:first-child,.board td:first-child{text-align:left}.board th{font-size:12px;letter-spacing:.1em;color:var(--dim);border-bottom:1px solid var(--line)}.board tr.me td{color:var(--acc);font-weight:800}
 #end .box{width:min(760px,100%);align-items:center;text-align:center;margin:auto}
 #endTitle{font-size:clamp(32px,6vw,56px);font-weight:900;letter-spacing:.2em}#endTitle.win{color:#8dffb0}#endTitle.lose{color:#ff8a7a}
+#endReport{display:flex;gap:12px;align-items:center;justify-content:center;flex-wrap:wrap}#endReport .rtiles{display:grid;grid-template-columns:repeat(4,minmax(86px,1fr));gap:6px;max-width:460px}#endReport .rt{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);border-radius:8px;padding:6px 8px;text-align:center}#endReport .rt b{display:block;font-size:16px}#endReport .rt small{color:var(--dim);font-size:10.5px;letter-spacing:.05em}#repMap{border-radius:10px;border:1px solid rgba(255,255,255,.15);width:170px;height:170px}
 #endScore{font-size:30px;font-weight:900}#endBoard{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}#endXp{color:var(--acc);font-weight:800;letter-spacing:.1em}
 /* aanraakbesturing */
 #tc{position:fixed;inset:0;z-index:12;display:none}
@@ -139,6 +155,7 @@ body.touch #streaks{top:calc(max(10px,env(safe-area-inset-top)) + 200px)}body.to
 #tTac{width:54px;height:54px;right:calc(max(22px,env(safe-area-inset-right)) + 210px);bottom:calc(max(22px,env(safe-area-inset-bottom)) + 30px)}
 #tLeth{width:54px;height:54px;right:calc(max(22px,env(safe-area-inset-right)) + 215px);bottom:calc(max(22px,env(safe-area-inset-bottom)) + 100px)}
 #tUlt{width:58px;height:58px;right:calc(max(22px,env(safe-area-inset-right)) + 225px);bottom:calc(max(22px,env(safe-area-inset-bottom)) + 175px);border-color:rgba(255,209,102,.6)}
+#tMelee{width:50px;height:50px;right:calc(max(22px,env(safe-area-inset-right)) + 44px);bottom:calc(max(22px,env(safe-area-inset-bottom)) + 272px)}
 #tStreak{width:50px;height:50px;right:calc(max(22px,env(safe-area-inset-right)) + 150px);bottom:calc(max(22px,env(safe-area-inset-bottom)) + 280px)}
 .tb{font-size:11px}.tb .big{font-size:20px}
 .char{--cc:#fff}.char .cico{font-size:30px;color:var(--cc)}.char b{color:var(--cc)}.char .ab{font-size:11px;font-weight:500;color:#cfd8e3;margin-top:8px;letter-spacing:.01em;line-height:1.4}.char .ab em{display:block;font-style:normal;font-size:9px;letter-spacing:.14em;color:var(--dim);font-weight:800}
@@ -146,6 +163,13 @@ body.touch #streaks{top:calc(max(10px,env(safe-area-inset-top)) + 200px)}body.to
 .card .ico{font-size:18px}.card .rg{color:var(--acc)}
 .board td small{font-weight:600;font-size:10px;margin-left:4px}
 #pcHelp{display:block}body.touch #pcHelp{display:none}
+#ctrlHud{display:none;position:absolute;left:50%;top:calc(max(14px,env(safe-area-inset-top)) + 46px);transform:translateX(-50%);text-align:center;background:rgba(10,14,20,.62);border:1px solid rgba(255,209,102,.5);border-radius:10px;padding:8px 16px;pointer-events:none}
+#ctrlHud b{display:block;color:#ffd166;font-size:18px;letter-spacing:3px}#ctrlHud span{display:block;color:#dfe6ee;font-size:12.5px;margin-top:3px}#ctrlHud i{display:block;color:#fff;font-style:normal;font-weight:700;font-size:15px;margin-top:2px}
+#ctrlCross{display:none;position:absolute;left:50%;top:50%;width:64px;height:64px;margin:-32px 0 0 -32px;border:2px solid rgba(255,255,255,.85);border-radius:50%;pointer-events:none;box-shadow:0 0 0 1px rgba(0,0,0,.4)}
+#ctrlCross::before,#ctrlCross::after{content:'';position:absolute;background:rgba(255,255,255,.9)}#ctrlCross::before{left:50%;top:-14px;bottom:-14px;width:2px;margin-left:-1px}#ctrlCross::after{top:50%;left:-14px;right:-14px;height:2px;margin-top:-1px}
+body.ctrl-cross #ctrlCross{display:block}
+body.ctrl #cross,body.ctrl #ammo,body.ctrl #equip,body.ctrl #ultKey,body.ctrl #ult,body.ctrl #streaks,body.ctrl #aware{display:none!important}
+body.ctrl #tTac,body.ctrl #tLeth,body.ctrl #tUlt,body.ctrl #tMelee,body.ctrl #tStreak,body.ctrl #tJump,body.ctrl #tCrouch,body.ctrl #tReload{display:none!important}
 </style>
 <script type="importmap">{"imports":{"three":"./lib/three.module.js","three/addons/":"./lib/addons/"}}</script>
 </head>
@@ -162,6 +186,7 @@ body.touch #streaks{top:calc(max(10px,env(safe-area-inset-top)) + 200px)}body.to
   <div id="tags"></div><div id="wmarks"></div><div id="obj"></div>
   <div id="vig"></div>
   <div id="dmgs"></div>
+  <div id="scope"><b></b></div>
   <div id="cross"><i></i><i></i><i></i><i></i><b></b></div>
   <div id="hitm"></div>
   <div id="hint"></div>
@@ -173,6 +198,7 @@ body.touch #streaks{top:calc(max(10px,env(safe-area-inset-top)) + 200px)}body.to
   <div id="equip"><div class="eq" id="eqTac"><span class="k" id="kTac">Q · L1</span><span class="ic"></span><span class="n"></span></div><div class="eq" id="eqLeth"><span class="k" id="kLeth">G · R1</span><span class="ic"></span><span class="n"></span></div></div>
   <div id="ultKey">ULTIMATE · Z · D-pad ↑</div><div id="ult"><span id="ultIc"></span><span id="ultPct"></span></div>
   <div id="streaks"></div>
+  <div id="ctrlHud"><b></b><span></span><i></i></div><div id="ctrlCross"></div>
   <div id="status"></div>
   <div class="ov" id="smokeOv"></div><div class="ov" id="ultOv"></div><div class="ov" id="stunOv"></div><div class="ov" id="flashOv"></div>
 </div>
@@ -191,6 +217,7 @@ body.touch #streaks{top:calc(max(10px,env(safe-area-inset-top)) + 200px)}body.to
   <div class="tb" id="tTac"><span class="big">✺</span></div>
   <div class="tb" id="tLeth"><span class="big">●</span></div>
   <div class="tb" id="tUlt"><span class="big">★</span></div>
+  <div class="tb" id="tMelee"><span class="big">🗡</span></div>
   <div class="tb" id="tStreak"><span class="big">✈</span></div>
 </div>
 
@@ -213,16 +240,27 @@ body.touch #streaks{top:calc(max(10px,env(safe-area-inset-top)) + 200px)}body.to
   <div class="row"><div class="btn" data-a="back" data-back>◀ TERUG</div><div class="btn big" data-a="play" id="goBtn">START</div></div>
 </div></div>
 
-<div class="panel" id="loadout"><div class="box">
-  <h2>UITRUSTING</h2>
+<div class="panel" id="loadout"><div class="box" style="width:min(900px,100%)">
+  <h2>UITRUSTING <small id="lvlTag" class="lvltag"></small></h2>
   <div class="scroll" style="display:flex;flex-direction:column;gap:10px">
     <div class="hint2">PRIMAIR WAPEN</div><div class="cards" id="loadPri"></div>
+    <div class="btn gsb" data-a="gsP" id="gsP"></div>
     <div class="hint2">SECUNDAIR WAPEN</div><div class="cards" id="loadSec"></div>
-    <div class="hint2">TACTISCH (L1 · Q)</div><div class="cards" id="loadTac"></div>
-    <div class="hint2">DODELIJK (R1 · G)</div><div class="cards" id="loadLeth"></div>
-    <div class="hint2">Meer wapens (P90, sniper, raketwerper, dubbelloops…), opzetstukken en skins komen in de volgende fases.</div>
+    <div class="btn gsb" data-a="gsS" id="gsS"></div>
+    <div id="loadPerks"></div>
+    <div class="hint2">KILLSTREAKS · kies er 3</div><div class="cards" id="loadStreak"></div>
+    <div class="hint2">TACTISCH (L1 · Q) · ingedrukt houden om te richten</div><div class="cards" id="loadTac"></div>
+    <div class="hint2">DODELIJK (R1 · G) · ingedrukt houden om te richten</div><div class="cards" id="loadLeth"></div>
   </div>
   <div class="btn" data-a="back" data-back>◀ TERUG</div>
+</div></div>
+
+<div class="panel" id="gunsmith"><div class="box" style="width:min(900px,100%)">
+  <h2 id="gsTitle">WAPEN AANPASSEN</h2>
+  <div id="gsLvl" class="gslvl"></div>
+  <div id="gsStats" class="gsstats"></div>
+  <div class="scroll" id="gsSlots" style="display:flex;flex-direction:column;gap:8px"></div>
+  <div class="btn" data-a="loadout" data-back>◀ TERUG</div>
 </div></div>
 
 <div class="panel" id="chars"><div class="box" style="width:min(820px,100%)">
@@ -260,6 +298,7 @@ body.touch #streaks{top:calc(max(10px,env(safe-area-inset-top)) + 200px)}body.to
   <div id="endScore"></div>
   <div id="endBoard"></div>
   <div id="endXp"></div>
+  <div id="endReport"></div>
   <div class="row" style="width:min(460px,100%)"><div class="btn big" data-a="again">OPNIEUW</div><div class="btn" data-a="menu" data-back>MENU</div></div>
 </div></div>
 
