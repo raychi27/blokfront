@@ -102,6 +102,14 @@ export function sfx(name, pos) {
     case 'heal': [523, 784, 1047].forEach((f, i) => tn(o, t + i * 0.07, f, f * 1.02, 0.25, 0.07 * v, 'sine')); break;
     case 'stim': nz(o, t, 2500, 0.15, 0.2, 'bandpass', 3); tn(o, t + 0.1, 400, 900, 0.4, 0.08, 'sine'); break;
     case 'ult': tn(o, t, 200, 800, 0.6, 0.15, 'sawtooth'); tn(o, t + 0.1, 400, 1600, 0.5, 0.08, 'square'); break;
+    case 'stepQ': nz(o, t, 420, 0.05, 0.07 * v, 'lowpass'); break;
+    case 'boost': nz(o, t, 900, 0.5, 0.5 * v, 'bandpass', 0.6); tn(o, t, 120, 420, 0.45, 0.22 * v, 'sawtooth'); nz(o, t, 3500, 0.12, 0.25 * v, 'highpass'); break;
+    case 'dash': nz(o, t, 2200, 0.16, 0.35 * v, 'bandpass', 1.4); nz(o, t + 0.02, 700, 0.18, 0.18 * v, 'bandpass', 1); break;
+    case 'charge': nz(o, t, 500, 0.6, 0.35 * v, 'lowpass'); tn(o, t, 90, 160, 0.5, 0.25 * v, 'sawtooth'); break;
+    case 'pulse': tn(o, t, 1400, 300, 0.9, 0.14 * v, 'sine'); tn(o, t + 0.05, 700, 150, 1.1, 0.1 * v, 'sine'); break;
+    case 'crate': nz(o, t, 300, 0.18, 0.45 * v, 'lowpass'); tn(o, t + 0.05, 160, 110, 0.15, 0.2 * v, 'square'); break;
+    case 'wall': nz(o, t, 220, 0.55, 0.6 * v, 'lowpass'); tn(o, t, 60, 40, 0.5, 0.45 * v); nz(o, t + 0.1, 1200, 0.2, 0.15 * v, 'bandpass', 1); break;
+    case 'crumble': nz(o, t, 400, 0.8, 0.7 * v, 'lowpass'); for (let i = 0; i < 4; i++) nz(o, t + 0.08 * i, 1400 + rand(0, 800), 0.07, 0.22 * v, 'bandpass', 2); break;
     case 'ready': tn(o, t, 660, 660, 0.1, 0.08, 'triangle'); tn(o, t + 0.1, 990, 990, 0.18, 0.08, 'triangle'); break;
     case 'streak': [440, 554, 659, 880].forEach((f, i) => tn(o, t + i * 0.09, f, f, 0.16, 0.08, 'square')); break;
     case 'jet': nz(o, t, 600, 2.2, 0.6, 'bandpass', 0.5); tn(o, t, 300, 120, 2, 0.15, 'sawtooth'); break;

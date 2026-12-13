@@ -1,6 +1,6 @@
 // Voortgang: spelerslevel (account-XP), wapenlevels (wapen-XP), perks en wat er vrijgespeeld is.
 import { G } from './util.js';
-import { WEAPONS, ATT, SLOTS, slotsFor, attUnlockLevel, wlevel, wxpFor, WMAX } from './guns.js';
+import { WEAPONS, ATT, SLOTS, slotsFor, attOptions, attUnlockLevel, attDef, wlevel, wxpFor, WMAX, MAX_ATT } from './guns.js';
 
 // ---------------- perks: 3 plekken, per plek kies je er één ----------------
 export const PERKS = {
@@ -34,10 +34,12 @@ export const wxp = k => (G.settings.wxp && G.settings.wxp[k]) || 0;
 export const weaponLevel = k => wlevel(wxp(k));
 export const attUnlocked = (k, id) => all() || weaponLevel(k) >= attUnlockLevel(id);
 export const perkUnlocked = id => all() || myLevel() >= PERKS[id].lvl;
-// gekozen attachments van een wapen, alleen wat vrijgespeeld is en past
+// gekozen attachments van een wapen, alleen wat vrijgespeeld is, past en maximaal 5
 export function chosenAtt(k) {
-  const a = (G.settings.att && G.settings.att[k]) || {}, out = {};
-  for (const s of slotsFor(k)) if (a[s] && ATT[s].list[a[s]] && attUnlocked(k, a[s])) out[s] = a[s];
+  const a = Object.assign({}, (G.settings.att && G.settings.att[k]) || {}), out = {};
+  if (a.grip && !a.under) a.under = a.grip; // oude opslag: 'grip' heet nu 'under'
+  let n = 0;
+  for (const s of slotsFor(k)) if (a[s] && attOptions(k, s).includes(a[s]) && attUnlocked(k, a[s]) && n < MAX_ATT) { out[s] = a[s]; n++; }
   return out;
 }
 export function chosenPerks() {
@@ -52,8 +54,8 @@ export function addWeaponXP(k, n, notify) {
   const S = G.settings; S.wxp = S.wxp || {}; const before = wlevel(S.wxp[k] || 0);
   S.wxp[k] = (S.wxp[k] || 0) + n; const after = wlevel(S.wxp[k]);
   if (after > before && notify) {
-    const got = slotsFor(k).flatMap(s => Object.keys(ATT[s].list)).filter(id => attUnlockLevel(id) > before && attUnlockLevel(id) <= after);
-    const names = got.map(id => SLOTS.map(s => ATT[s].list[id]).find(Boolean).name);
+    const got = slotsFor(k).flatMap(s => attOptions(k, s)).filter(id => attUnlockLevel(id) > before && attUnlockLevel(id) <= after);
+    const names = got.map(id => attDef(id).name);
     notify(`${WEAPONS[k].name} LEVEL ${after}`, names.length ? names.join(', ') + ' vrijgespeeld' : '');
   }
 }

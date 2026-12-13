@@ -78,7 +78,7 @@ body.scoped #scope{display:block}body.scoped #cross{opacity:0!important}
 #dmgs .aware{position:absolute;left:50%;top:50%;width:min(52vh,400px);height:min(52vh,400px);border-radius:50%;border-top:5px solid rgba(255,200,40,.9);display:none;mask:linear-gradient(90deg,transparent 38%,#000 46% 54%,transparent 62%);-webkit-mask:linear-gradient(90deg,transparent 38%,#000 46% 54%,transparent 62%)}
 #dmgs .dmg{position:absolute;left:50%;top:50%;width:min(46vh,360px);height:min(46vh,360px);border-radius:50%;border-top:6px solid rgba(255,40,30,.85);filter:blur(1px);animation:df 1.3s forwards;mask:linear-gradient(90deg,transparent 30%,#000 45% 55%,transparent 70%);-webkit-mask:linear-gradient(90deg,transparent 30%,#000 45% 55%,transparent 70%)}
 @keyframes df{0%{opacity:1}100%{opacity:0}}
-#vig{position:absolute;inset:0;background:radial-gradient(ellipse at center,transparent 45%,rgba(150,0,0,.75));opacity:0}
+#vig{position:absolute;inset:0;background:radial-gradient(ellipse at center,transparent 38%,rgba(170,0,0,.45) 62%,rgba(200,0,0,.9));opacity:0;transition:opacity .25s}#vig.crit{animation:vigp .9s infinite}@keyframes vigp{0%,100%{filter:brightness(1)}50%{filter:brightness(1.6)}}
 #ammo{position:absolute;right:max(18px,env(safe-area-inset-right));bottom:max(16px,env(safe-area-inset-bottom));text-align:right}
 #wname{font-size:13px;letter-spacing:.2em;color:var(--dim);font-weight:700}
 #amag{font-size:40px;font-weight:800;line-height:1}#amag.low{color:#ff6a5a}#ares{font-size:18px;color:var(--dim);font-weight:700;margin-left:4px}
@@ -86,7 +86,7 @@ body.scoped #scope{display:block}body.scoped #cross{opacity:0!important}
 #padPresets{display:flex;gap:8px}#padPresets .btn{flex:1;text-align:center}#padPresets .btn.sel{border-color:var(--blue);background:rgba(63,169,255,.18)}.opt.wait b{color:var(--acc)}
 #obj{position:absolute;left:50%;top:calc(max(10px,env(safe-area-inset-top)) + 58px);transform:translateX(-50%);text-align:center;font-size:13px;letter-spacing:.06em;color:#e8eef6;text-shadow:0 1px 3px #000a;white-space:nowrap}
 #obj b{color:var(--acc);margin-right:6px}#obj .prog{width:220px;height:7px;margin:7px auto 0;background:#fff2;border-radius:4px;overflow:hidden}#obj .prog i{display:block;height:100%;background:linear-gradient(90deg,#ffd24a,#fff3bf)}
-#obj .hint3{margin-top:6px;color:#ffd24a;font-weight:700}
+#obj .hint3{margin-top:6px;color:#ffd24a;font-weight:700}.hint3.big{font-size:17px;color:#fff;background:rgba(200,40,30,.55);padding:5px 12px;border-radius:8px;display:inline-block}#obj .role{display:inline-block;padding:2px 9px;border-radius:6px;font-weight:900;letter-spacing:1px;font-size:13px}#obj .role.att{background:#c2491f;color:#fff}#obj .role.def{background:#1f6fc2;color:#fff}
 .wmark{position:absolute;left:0;top:0;text-align:center;font-weight:800;color:var(--c,#fff);text-shadow:0 0 6px #000c;pointer-events:none;display:none}
 .wmark b{display:block;font-size:18px;width:30px;height:30px;line-height:28px;border:2px solid var(--c,#fff);border-radius:50%;margin:0 auto;background:#0006}.wmark span{font-size:11px;color:#fff}
 .card .mtag{display:inline-block;font-size:10px;letter-spacing:.1em;padding:2px 6px;border-radius:4px;background:#ffffff1a;margin-top:6px}
@@ -127,7 +127,7 @@ body.touch #feed{top:calc(max(12px,env(safe-area-inset-top)) + 110px)}
 #tSwap{width:56px;height:56px;right:calc(max(22px,env(safe-area-inset-right)) + 40px);bottom:calc(max(22px,env(safe-area-inset-bottom)) + 200px)}
 #tPause{width:44px;height:44px;left:50%;margin-left:-22px;top:calc(max(10px,env(safe-area-inset-top)) + 58px);border-radius:12px;font-size:16px}
 body.pad #tc{display:none!important}
-/* uitrusting, ultimate, killstreaks */
+/* uitrusting, vaardigheid, killstreaks */
 #equip{position:absolute;right:max(18px,env(safe-area-inset-right));bottom:calc(max(16px,env(safe-area-inset-bottom)) + 84px);display:flex;gap:8px}
 .eq{width:46px;height:46px;border-radius:50%;position:relative;background:conic-gradient(rgba(255,255,255,.75) var(--p,360deg),rgba(255,255,255,.12) 0);display:flex;align-items:center;justify-content:center}
 .eq::before{content:"";position:absolute;inset:3px;border-radius:50%;background:rgba(10,14,20,.85)}
@@ -149,7 +149,7 @@ body.pad #tc{display:none!important}
 .ov{position:absolute;inset:0;opacity:0;pointer-events:none;transition:opacity .15s}
 #flashOv{background:#fff;transition:none}#stunOv{background:radial-gradient(ellipse at center,transparent 30%,rgba(255,220,80,.35));backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px)}
 #smokeOv{background:rgba(190,195,200,.9);transition:opacity .4s}
-#ultOv{transition:opacity .4s}#ultOv.u-flits{box-shadow:inset 0 0 120px rgba(125,255,176,.45)}#ultOv.u-ram{box-shadow:inset 0 0 120px rgba(255,160,60,.5)}#ultOv.u-havik{box-shadow:inset 0 0 140px rgba(255,60,60,.5);background:rgba(60,0,0,.12)}#ultOv.u-atlas{box-shadow:inset 0 0 120px rgba(120,200,255,.5)}
+#ultOv{transition:opacity .4s}#ultOv.u-flits{box-shadow:inset 0 0 120px rgba(125,255,176,.45)}#ultOv.u-ram{box-shadow:inset 0 0 120px rgba(255,160,60,.5)}#ultOv.u-havik{box-shadow:inset 0 0 140px rgba(255,60,60,.5);background:rgba(60,0,0,.12)}#ultOv.u-atlas{box-shadow:inset 0 0 120px rgba(120,200,255,.5)}#ultOv.u-lynx{box-shadow:inset 0 0 140px rgba(199,155,255,.55)}#ultOv.u-beton{box-shadow:inset 0 0 120px rgba(224,207,156,.5)}
 body.touch #equip{bottom:auto;top:calc(max(10px,env(safe-area-inset-top)) + 140px);right:max(18px,env(safe-area-inset-right))}body.touch #equip .k,body.touch #ultKey{display:none}
 body.touch #streaks{top:calc(max(10px,env(safe-area-inset-top)) + 200px)}body.touch #ult{bottom:auto;top:calc(max(10px,env(safe-area-inset-top)) + 110px);left:auto;right:calc(max(18px,env(safe-area-inset-right)) + 120px);transform:none;width:52px;height:52px}
 #tTac{width:54px;height:54px;right:calc(max(22px,env(safe-area-inset-right)) + 210px);bottom:calc(max(22px,env(safe-area-inset-bottom)) + 30px)}
@@ -160,6 +160,7 @@ body.touch #streaks{top:calc(max(10px,env(safe-area-inset-top)) + 200px)}body.to
 .tb{font-size:11px}.tb .big{font-size:20px}
 .char{--cc:#fff}.char .cico{font-size:30px;color:var(--cc)}.char b{color:var(--cc)}.char .ab{font-size:11px;font-weight:500;color:#cfd8e3;margin-top:8px;letter-spacing:.01em;line-height:1.4}.char .ab em{display:block;font-style:normal;font-size:9px;letter-spacing:.14em;color:var(--dim);font-weight:800}
 .char.sel{border-color:var(--cc);box-shadow:inset 0 0 0 1px var(--cc),0 0 20px rgba(255,255,255,.08)}
+.char{position:relative;overflow:hidden;padding-right:96px;min-height:200px}.char .portrait{position:absolute;right:-14px;bottom:-6px;height:215px;pointer-events:none;filter:drop-shadow(0 4px 8px rgba(0,0,0,.5))}.char .ab,.char b,.char small,.char .cico{position:relative}.char .cd{color:var(--cc);opacity:.85}
 .card .ico{font-size:18px}.card .rg{color:var(--acc)}
 .board td small{font-weight:600;font-size:10px;margin-left:4px}
 #pcHelp{display:block}body.touch #pcHelp{display:none}
@@ -170,6 +171,45 @@ body.touch #streaks{top:calc(max(10px,env(safe-area-inset-top)) + 200px)}body.to
 body.ctrl-cross #ctrlCross{display:block}
 body.ctrl #cross,body.ctrl #ammo,body.ctrl #equip,body.ctrl #ultKey,body.ctrl #ult,body.ctrl #streaks,body.ctrl #aware{display:none!important}
 body.ctrl #tTac,body.ctrl #tLeth,body.ctrl #tUlt,body.ctrl #tMelee,body.ctrl #tStreak,body.ctrl #tJump,body.ctrl #tCrouch,body.ctrl #tReload{display:none!important}
+
+/* nieuw loadoutscherm: tabbladen + compacte rasters */
+.lbox{width:min(980px,100%)!important}.gbox{width:min(1120px,100%)!important}
+.tabs{display:flex;gap:8px;align-items:center}.tabs .btn.tab{flex:1;text-align:center;padding:10px 8px;font-size:14px}
+.tabs .btn.tab.on{background:linear-gradient(180deg,rgba(255,209,102,.22),rgba(255,209,102,.06));border-color:var(--acc);color:var(--acc)}
+.tabs .tk{font-size:11px;color:var(--dim);padding:4px 8px;border:1px solid var(--line);border-radius:6px;display:none}body.pad .tabs .tk{display:block}
+#loadBody{display:flex;flex-direction:column;gap:8px;min-height:0}
+.sec{font-size:11px;letter-spacing:.14em;color:var(--dim);font-weight:800;margin-top:4px}
+.g4{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}.g3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.g2{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+.colz{display:grid;gap:12px}.colz>div{display:flex;flex-direction:column;gap:6px}
+.btn.mc{padding:9px 11px;border-radius:10px;letter-spacing:.04em}.btn.mc b{font-size:15px;display:block}.btn.mc small{display:block;font-size:11px;color:var(--dim);font-weight:600;margin-top:1px;letter-spacing:0}
+.btn.mc .lv{font-size:10px;color:var(--acc);font-weight:800;letter-spacing:.06em;margin-top:2px;display:block}
+.btn.mc.sel{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc)}.btn.mc.sel b::after{content:" ✓";color:var(--acc)}
+.btn.mc.lock{opacity:.45}.btn.mc.lock b::after{content:" 🔒"}
+.btn.mc .ico{font-size:15px;margin-right:4px}
+.btn.gsb2{padding:9px 12px;font-size:13px;display:flex;align-items:center;gap:10px}.gsb2 small{color:var(--dim);font-weight:600;letter-spacing:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.gsb2 .cnt{color:var(--acc)}
+.linfo{min-height:44px;font-size:12.5px;line-height:1.45;color:var(--ui);background:rgba(0,0,0,.35);border:1px solid var(--line);border-radius:10px;padding:8px 12px}
+.linfo b{color:var(--acc)}.linfo .st{margin-top:3px}.linfo .sts{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:0 14px}
+.gsmain{display:grid;grid-template-columns:minmax(170px,210px) 1fr minmax(210px,270px);gap:12px;min-height:0;flex:1}
+.gscol{display:flex;flex-direction:column;gap:6px;max-height:min(56vh,520px)}
+.gsmid{display:flex;flex-direction:column;gap:8px;min-width:0}
+#gsView{height:min(36vh,290px);border-radius:12px;border:1px solid var(--line);position:relative;background:transparent}
+.gsx{position:absolute;right:10px;top:8px;font-size:12px;font-weight:800;letter-spacing:.1em;color:var(--acc)}
+.btn.slot{padding:8px 11px;border-radius:10px}.btn.slot em{display:block;font-style:normal;font-size:10px;letter-spacing:.14em;color:var(--dim)}.btn.slot b{font-size:13.5px;letter-spacing:.02em}
+.btn.slot.on{border-color:var(--blue);background:rgba(63,169,255,.16)}.btn.slot.has b{color:var(--acc)}.btn.slot.none b{color:var(--dim);font-weight:600}
+.btn.opt2{padding:8px 11px;border-radius:10px;letter-spacing:.02em}.btn.opt2 b{font-size:14px;display:block}.btn.opt2 small{display:block;font-size:11px;color:var(--dim);font-weight:600;letter-spacing:0;margin-top:2px;line-height:1.35}
+.btn.opt2.sel{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc)}.btn.opt2.sel b::after{content:" ✓";color:var(--acc)}.btn.opt2.lock{opacity:.45}.btn.opt2.lock b::after{content:" 🔒"}
+.btn.opt2 .own{font-size:9px;letter-spacing:.1em;color:#7fe0a0;font-weight:800;margin-left:4px}
+.btn.opt2 .lv{font-size:10px;color:var(--acc);font-weight:800;display:block;margin-top:2px}
+#gunsmith{background:transparent}
+#gunsmith .gsstats{grid-template-columns:repeat(2,1fr);margin:0}
+.btn.mc:hover,.btn.mc.focus,.btn.slot:hover,.btn.slot.focus,.btn.opt2:hover,.btn.opt2.focus,.btn.tab:hover,.btn.tab.focus,.btn.gsb2:hover,.btn.gsb2.focus{transform:none}
+@media (max-width:760px){.g4{grid-template-columns:repeat(2,1fr)}.gsmain{grid-template-columns:1fr}.gscol{max-height:none}}
+
+body.range #score,body.range #streaks{display:none}
+#obj .rng{margin-top:5px;font-size:13px;color:#dfe7f1}#obj .rng em{font-style:normal;color:var(--acc);font-weight:800}
+#dnums{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.dnum{position:absolute;left:0;top:0;font-weight:900;font-size:20px;color:#fff;text-shadow:0 2px 4px #000c,0 0 2px #000;transition:transform .08s;will-change:transform}
+.dnum.head{color:#ffd24a;font-size:24px}
 </style>
 <script type="importmap">{"imports":{"three":"./lib/three.module.js","three/addons/":"./lib/addons/"}}</script>
 </head>
@@ -196,7 +236,7 @@ body.ctrl #tTac,body.ctrl #tLeth,body.ctrl #tUlt,body.ctrl #tMelee,body.ctrl #tS
   <div id="ammo"><div id="wname">M4</div><div><span id="amag">30</span><span id="ares">120</span></div><div id="shw"><div id="shb"></div></div><div id="hpw"><div id="hpb"></div></div></div>
   <div id="board"></div>
   <div id="equip"><div class="eq" id="eqTac"><span class="k" id="kTac">Q · L1</span><span class="ic"></span><span class="n"></span></div><div class="eq" id="eqLeth"><span class="k" id="kLeth">G · R1</span><span class="ic"></span><span class="n"></span></div></div>
-  <div id="ultKey">ULTIMATE · Z · D-pad ↑</div><div id="ult"><span id="ultIc"></span><span id="ultPct"></span></div>
+  <div id="ultKey">VAARDIGHEID · Z · D-pad ↑</div><div id="ult"><span id="ultIc"></span><span id="ultPct"></span></div>
   <div id="streaks"></div>
   <div id="ctrlHud"><b></b><span></span><i></i></div><div id="ctrlCross"></div>
   <div id="status"></div>
@@ -222,13 +262,13 @@ body.ctrl #tTac,body.ctrl #tLeth,body.ctrl #tUlt,body.ctrl #tMelee,body.ctrl #tS
 </div>
 
 <div class="panel" id="menu"><div class="box">
-  <div class="logo" style="font-size:clamp(34px,6vw,62px);text-align:left">BLOKFRONT<small style="text-align:left">4 TEGEN 4 · 4 MAPS · 4 SPELMODI</small></div>
+  <div class="logo" style="font-size:clamp(34px,6vw,62px);text-align:left">BLOKFRONT<small style="text-align:left">6 MAPS · 6 SPELMODI · 6 PERSONAGES</small></div>
   <div class="btn big" data-a="setup">SPELEN<small id="playSub">Team Deathmatch · Nexus</small></div>
   <div class="btn" data-a="chars">PERSONAGE<small id="charSub"></small></div>
   <div class="row"><div class="btn" data-a="loadout">UITRUSTING<small>Wapens, tactisch en dodelijk</small></div><div class="btn" data-a="settings">INSTELLINGEN<small>Gevoeligheid, FOV, graphics</small></div></div>
-  <div class="btn" data-a="fullscreen">VOLLEDIG SCHERM</div>
+  <div class="row"><div class="btn" data-a="range">OEFENTERREIN<small>Schietbaan: test wapens en onderdelen</small></div><div class="btn" data-a="fullscreen">VOLLEDIG SCHERM<small>Speel zonder randen</small></div></div>
   <div id="padBadge"></div>
-  <div class="hint2" id="pcHelp"><div class="keys"><b>WASD</b><span>lopen · Shift sprint · Spatie springen/klimmen · C bukken (sprint+C = sliden)</span><b>Muis</b><span>links schieten · rechts richten · R herladen · Q/1/2/scrollen wisselen · Tab score</span><b>Abilities</b><span>Q tactisch · G dodelijk (C4: nog eens = ontploffen) · Z ultimate · X killstreak · E/scrollen wisselen</span><b>PS-controller</b><span>R2 vuur · L2 richten · L3 sprint · ✕ springen · ◯ bukken/sliden · ▢ herladen · △ wisselen · L1 tactisch · R1 dodelijk · D-pad ↑ ultimate · D-pad → killstreak · knoppen aan te passen bij Instellingen</span></div></div>
+  <div class="hint2" id="pcHelp"><div class="keys"><b>WASD</b><span>lopen · Shift sprint · Spatie springen/klimmen · C bukken (sprint+C = sliden, vasthouden = liggen)</span><b>Muis</b><span>links schieten · rechts richten · R herladen · Q/1/2/scrollen wisselen · Tab score</span><b>Abilities</b><span>Q tactisch · G dodelijk (C4: nog eens = ontploffen) · Z vaardigheid van je personage · X killstreak · E/scrollen wisselen</span><b>PS-controller</b><span id="padHelp">R2 vuur · L2 richten · L3 sprint · ✕ springen · ◯ bukken/sliden · ▢ herladen · △ wisselen · L1 tactisch · R1 dodelijk · D-pad ↑ vaardigheid · D-pad → killstreak · knoppen aan te passen bij Instellingen</span></div></div>
   <div class="hint2">Blokfront · <span id="xpv">0 XP</span></div>
 </div></div>
 
@@ -240,33 +280,30 @@ body.ctrl #tTac,body.ctrl #tLeth,body.ctrl #tUlt,body.ctrl #tMelee,body.ctrl #tS
   <div class="row"><div class="btn" data-a="back" data-back>◀ TERUG</div><div class="btn big" data-a="play" id="goBtn">START</div></div>
 </div></div>
 
-<div class="panel" id="loadout"><div class="box" style="width:min(900px,100%)">
+<div class="panel" id="loadout"><div class="box lbox">
   <h2>UITRUSTING <small id="lvlTag" class="lvltag"></small></h2>
-  <div class="scroll" style="display:flex;flex-direction:column;gap:10px">
-    <div class="hint2">PRIMAIR WAPEN</div><div class="cards" id="loadPri"></div>
-    <div class="btn gsb" data-a="gsP" id="gsP"></div>
-    <div class="hint2">SECUNDAIR WAPEN</div><div class="cards" id="loadSec"></div>
-    <div class="btn gsb" data-a="gsS" id="gsS"></div>
-    <div id="loadPerks"></div>
-    <div class="hint2">KILLSTREAKS · kies er 3</div><div class="cards" id="loadStreak"></div>
-    <div class="hint2">TACTISCH (L1 · Q) · ingedrukt houden om te richten</div><div class="cards" id="loadTac"></div>
-    <div class="hint2">DODELIJK (R1 · G) · ingedrukt houden om te richten</div><div class="cards" id="loadLeth"></div>
-  </div>
+  <div class="tabs" id="loadTabs"></div>
+  <div class="scroll" id="loadBody"></div>
+  <div id="loadInfo" class="linfo"></div>
   <div class="btn" data-a="back" data-back>◀ TERUG</div>
 </div></div>
 
-<div class="panel" id="gunsmith"><div class="box" style="width:min(900px,100%)">
+<div class="panel" id="gunsmith"><div class="box gbox">
   <h2 id="gsTitle">WAPEN AANPASSEN</h2>
   <div id="gsLvl" class="gslvl"></div>
-  <div id="gsStats" class="gsstats"></div>
-  <div class="scroll" id="gsSlots" style="display:flex;flex-direction:column;gap:8px"></div>
+  <div class="gsmain">
+    <div class="gscol scroll" id="gsSlotList"></div>
+    <div class="gsmid"><div id="gsView"><span class="gsx" id="gsCount"></span></div><div id="gsStats" class="gsstats"></div></div>
+    <div class="gscol scroll" id="gsOpts"></div>
+  </div>
+  <div id="gsMsg" class="linfo"></div>
   <div class="btn" data-a="loadout" data-back>◀ TERUG</div>
 </div></div>
 
-<div class="panel" id="chars"><div class="box" style="width:min(820px,100%)">
+<div class="panel" id="chars"><div class="box" style="width:min(900px,100%)">
   <h2>PERSONAGE</h2>
-  <div class="scroll"><div class="cards" id="charList" style="grid-template-columns:repeat(auto-fill,minmax(180px,1fr))"></div>
-  <div class="hint2" style="margin-top:10px">Iedereen heeft 1 tactisch en 1 dodelijk voorwerp dat vanzelf weer oplaadt. Killstreaks: 3 kills Scanner · 5 kills Luchtaanval · 7 kills Gevechtsdrone.</div></div>
+  <div class="scroll"><div class="cards" id="charList" style="grid-template-columns:repeat(auto-fill,minmax(250px,1fr))"></div>
+  <div class="hint2" style="margin-top:10px">Elk personage heeft een eigen vaardigheid (D-pad ↑ of Z) die vanzelf weer oplaadt, plus een passieve eigenschap. Tactische en dodelijke uitrusting kies je bij Uitrusting.</div></div>
   <div class="btn" data-a="back" data-back>◀ TERUG</div>
 </div></div>
 

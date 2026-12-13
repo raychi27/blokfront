@@ -49,7 +49,8 @@ function napalmLine(owner, a, b) {
   sfx('jet'); spawnJet(start, dir, at);
   for (let i = 0; i <= 7; i++) G.timers.push({ at: at + i * 0.06, fn: () => {
     const g = ground(start.x + dir.x * len * i / 7, start.z + dir.z * len * i / 7); fireZone(g, owner, 2.4, 7);
-    if (i % 3 === 0) explode(g.clone().add(new V3(0, 0.4, 0)), owner, 3, 60, 'napalm', 0.8);
+    // inslag: wie er direct onder staat is meteen dood
+    explode(g.clone().add(new V3(0, 0.4, 0)), owner, 2.7, 220, 'napalm', i % 2 ? 0.6 : 0.9);
   } });
 }
 function spawnJet(start, dir, at) {
@@ -89,26 +90,51 @@ function unitFire(d, from, wkey, spread, rate) {
   const m = from.clone().addScaledVector(v, 0.5); fireBullet(d, from, dir, wkey, m, true); muzzleFlash(m, 0.45); shot(WEAPONS[wkey].snd || WEAPONS.drone.snd, from); d.lastShot = G.time;
   return v;
 }
-function spawnTurret(owner) {
-  const f = new V3(-Math.sin(owner.yaw), 0, -Math.cos(owner.yaw)); let p = owner.pos.clone().addScaledVector(f, 1.4);
-  if (!G.world.clearAt(p.x, owner.pos.y + 0.3, owner.pos.y + 1.4, p.z, 0.35)) p = owner.pos.clone();
-  p.y = G.world.groundAt(p.x, p.z, 0.3, owner.pos.y + 0.6); if (p.y < -40) p.y = owner.pos.y;
-  const g = new THREE.Group(), m = mat('#3a3f45'), acc = mat('#000', TEAMS[owner.team].accent, 2.5);
+function turretMesh(team, ghost) {
+  const g = new THREE.Group(), m = ghost ? new THREE.MeshBasicMaterial({ color: '#5dff8a', transparent: true, opacity: 0.45, depthWrite: false }) : mat('#3a3f45'), acc = ghost ? m : mat('#000', TEAMS[team].accent, 2.5);
   for (let i = 0; i < 3; i++) { const l = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.75, 0.05), m); const a = i * 2.1; l.position.set(Math.sin(a) * 0.25, 0.33, Math.cos(a) * 0.25); l.rotation.set(Math.cos(a) * 0.4, 0, -Math.sin(a) * 0.4); g.add(l); }
   const head = new THREE.Group(); head.position.y = 0.8; g.add(head);
   const box = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.3, 0.5), m); head.add(box);
   const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.6, 8), m); bar.rotation.x = Math.PI / 2; bar.position.set(0, 0.02, -0.5); head.add(bar);
   const eye = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.05, 0.02), acc); eye.position.set(0, 0.06, -0.26); head.add(eye);
   const shield = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.4, 0.04), m); shield.position.set(0, 0.05, -0.3); head.add(shield);
-  g.traverse(o => { if (o.isMesh) o.castShadow = true; }); g.position.copy(p); scene.add(g);
-  const d = makeUnit(owner, 'turret', p, { mesh: g, head, hp: 300, height: 1.0, until: G.time + 75, wkey: 'turret' });
+  if (!ghost) g.traverse(o => { if (o.isMesh) o.castShadow = true; });
+  g.userData.head = head; g.userData.mat = m; return g;
+}
+// plek voor het geschut: waar je naar kijkt, tot 7 m ver, op de grond
+function turretSpot(owner) {
+  const W = G.world, eye = G.cam.position.clone(), f = owner.forward ? owner.forward() : new V3(-Math.sin(owner.yaw), 0, -Math.cos(owner.yaw));
+  const h = W.ray(eye, f, 7, false); let q = h ? h.point.clone().addScaledVector(f, -0.35) : eye.clone().addScaledVector(f, 7);
+  const gy = W.groundAt(q.x, q.z, 0.3, Math.min(q.y + 0.3, owner.pos.y + 2.2)); if (gy < -40) return { p: q, ok: false };
+  const p = new V3(q.x, gy, q.z), ok = Math.abs(gy - owner.pos.y) < 2.6 && W.clearAt(p.x, gy + 0.25, gy + 1.3, p.z, 0.32) && p.distanceTo(owner.pos) < 8 && W.losRaw(eye, p.clone().add(new V3(0, 0.8, 0)));
+  return { p, ok };
+}
+function spawnTurret(owner, at, yaw) {
+  let p = at;
+  if (!p) { const f = new V3(-Math.sin(owner.yaw), 0, -Math.cos(owner.yaw)); p = owner.pos.clone().addScaledVector(f, 1.4);
+    if (!G.world.clearAt(p.x, owner.pos.y + 0.3, owner.pos.y + 1.4, p.z, 0.35)) p = owner.pos.clone();
+    p.y = G.world.groundAt(p.x, p.z, 0.3, owner.pos.y + 0.6); if (p.y < -40) p.y = owner.pos.y; }
+  const g = turretMesh(owner.team, false), head = g.userData.head; g.position.copy(p); scene.add(g);
+  const d = makeUnit(owner, 'turret', p, { mesh: g, head, hp: 380, height: 1.0, until: G.time + 75, wkey: 'turret', yaw: yaw ?? owner.yaw,
+    zones: out => { out.length = 0; out.push([d.pos.clone().add(new V3(0, 0.85, 0)), 0.42, 'body'], [d.pos.clone().add(new V3(0, 0.4, 0)), 0.32, 'body']); return out; } });
   d.update = dt => {
-    const c = d.pos.clone().add(new V3(0, 0.85, 0)), t = seek(d, c, 42);
-    if (t && t.alive) { const v = unitFire(d, c, 'turret', 2.6, 0.11); const y = Math.atan2(-v.x, -v.z); d.yaw += clamp(angDiff(d.yaw, y), -dt * 4, dt * 4); }
-    else d.yaw += dt * 0.7;
+    const c = d.pos.clone().add(new V3(0, 0.85, 0)), t = seek(d, c, 48);
+    if (t && t.alive) { const v = unitFire(d, c, 'turret', 1.8, 0.1); const y = Math.atan2(-v.x, -v.z); d.yaw += clamp(angDiff(d.yaw, y), -dt * 6, dt * 6); }
+    else d.yaw += Math.sin(G.time * 0.5) * dt * 0.8;
     head.rotation.y = d.yaw;
   };
   sfx('pin', p);
+}
+// speler: eerst een voorbeeld (groen = kan, rood = kan niet), R2 = neerzetten, △ = annuleren
+function placeTurret(owner, refund) {
+  const ghost = turretMesh(owner.team, true); scene.add(ghost); let prevFire = true, prevSwap = true;
+  G.place = { owner, update() {
+      const { p, ok } = turretSpot(owner); ghost.position.copy(p); ghost.userData.head.rotation.y = owner.yaw; ghost.userData.mat.color.set(ok ? '#5dff8a' : '#ff4a3a');
+      owner.travHint = ok ? `${padName('fire')}: WACHTGESCHUT PLAATSEN · ${padName('swap')}: ANNULEREN` : 'HIER KAN HET GESCHUT NIET STAAN';
+      const fire = I.fire && !prevFire; prevFire = I.fire; const sw = I.swap && !prevSwap; prevSwap = !!I.swap;
+      if (sw || !owner.alive) { G.place = null; scene.remove(ghost); if (owner.alive) refund(); return; }
+      if (fire && ok) { G.place = null; scene.remove(ghost); spawnTurret(owner, p, owner.yaw); G.onStreakUsed && G.onStreakUsed(owner, 'Wachtgeschut'); }
+    }, cleanup() { scene.remove(ghost); } };
 }
 function spawnHeli(owner) {
   const C = center(), R = mapSize() * 0.28, y = ground(C.x, C.z).y + 17;
@@ -122,7 +148,10 @@ function spawnHeli(owner) {
   const gun = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.8, 8), mat('#222')); gun.rotation.x = Math.PI / 2; gun.position.set(0, -0.7, -1.6); g.add(gun);
   const lt = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6), mat('#000', TEAMS[owner.team].accent, 4)); lt.position.set(0, -0.6, 0); g.add(lt);
   g.traverse(o => { if (o.isMesh) o.castShadow = true; }); scene.add(g);
-  const d = makeUnit(owner, 'heli', new V3(C.x + R, y, C.z), { mesh: g, hp: 650, height: 1.4, until: G.time + 45, wkey: 'heli', ang: 0, rotors: [rotor, rotor2] });
+  const d = makeUnit(owner, 'heli', new V3(C.x + R, y, C.z), { mesh: g, hp: 400, height: 1.4, hitR: 5, until: G.time + 45, wkey: 'heli', ang: 0, rotors: [rotor, rotor2] });
+  // trefbollen langs romp, neus en staart (meedraaiend met de heli)
+  const HZ = [[0, 0, 0, 0.95], [0, 0, -1.2, 0.8], [0, -0.05, -1.95, 0.6], [0, 0.25, 1.9, 0.38], [0, 0.25, 2.9, 0.34], [0, 0.3, 3.9, 0.34], [0, 0.7, 4.6, 0.4]];
+  d.zones = out => { out.length = 0; const q = g.quaternion; for (const [x, y, z, r] of HZ) out.push([new V3(x, y, z).applyQuaternion(q).add(d.pos), r, 'body']); return out; };
   d.update = dt => {
     d.ang += dt * 0.16; const want = new V3(C.x + Math.cos(d.ang) * R, y + Math.sin(G.time * 0.5) * 0.8, C.z + Math.sin(d.ang) * R);
     d.pos.lerp(want, Math.min(1, dt * 1.5));
@@ -148,7 +177,8 @@ function spawnRC(owner) {
   const wheels = [];
   for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { const w = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.07, 10), mat('#111')); w.rotation.z = Math.PI / 2; w.position.set(x * 0.2, 0.08, z * 0.19); g.add(w); wheels.push(w); }
   g.traverse(o => { if (o.isMesh) o.castShadow = true; }); g.position.copy(p); scene.add(g);
-  const d = makeUnit(owner, 'rcxd', p, { mesh: g, hp: 45, height: 0.35, until: G.time + 22, wkey: 'rcxd', speed: 0, wheels });
+  const d = makeUnit(owner, 'rcxd', p, { mesh: g, hp: 45, height: 0.35, until: G.time + 22, wkey: 'rcxd', speed: 0, wheels, vy: 0, air: false, boostT: 0, boostCd: 0,
+    zones: out => { out.length = 0; out.push([d.pos.clone().add(new V3(0, 0.2, 0)), 0.34, 'body']); return out; } });
   d.update = () => {};
   return d;
 }
@@ -164,7 +194,7 @@ function ctrlHud(title, help, cross) {
   const el = document.getElementById('ctrlHud'); if (!el) return; el.style.display = 'block';
   el.querySelector('b').textContent = title; el.querySelector('span').textContent = help;
 }
-const padName = k => (I.mode === 'pad' ? ({ fire: 'R2', swap: '△', ads: 'L2' })[k] : I.mode === 'touch' ? ({ fire: 'VUUR', swap: 'WISSEL', ads: 'RICHT' })[k] : ({ fire: 'klik', swap: 'E', ads: 'rechtermuis' })[k]);
+const padName = k => (I.mode === 'pad' ? ({ fire: 'R2', swap: '△', ads: 'L2', jump: '✕', boost: '◯' })[k] : I.mode === 'touch' ? ({ fire: 'VUUR', swap: 'WISSEL', ads: 'RICHT', jump: 'SPRING', boost: 'MES' })[k] : ({ fire: 'klik', swap: 'E', ads: 'rechtermuis', jump: 'spatie', boost: 'V' })[k]);
 // rode markeringen boven vijanden zodat je ze van bovenaf ziet
 const tmarks = []; let tmTex = null;
 function markTex() {
@@ -186,45 +216,57 @@ function thermal(owner) {
 // tactische kaart van bovenaf (mortier en napalm)
 function mapCtrl(owner, kind, refund) {
   const C = center(), S = mapSize(), H = S * 0.95 + 10;
-  const cur = new V3(owner.pos.x, 0, owner.pos.z), pts = [];
+  const cur = new V3(owner.pos.x, 0, owner.pos.z), pts = []; let nAng = owner.yaw || 0;
   const cursor = new THREE.Mesh(new THREE.RingGeometry(kind === 'mortar' ? 4.6 : 2.1, kind === 'mortar' ? 5.2 : 2.5, 40), new THREE.MeshBasicMaterial({ color: '#ffd166', transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthTest: false }));
   cursor.rotation.x = -Math.PI / 2; cursor.renderOrder = 20; scene.add(cursor);
   const marks = [], line = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: '#ff8a2a', transparent: true, opacity: 0.6, side: THREE.DoubleSide, depthTest: false }));
   line.rotation.x = -Math.PI / 2; line.renderOrder = 19; line.visible = false; scene.add(line);
   let prevFire = true, prevSwap = true;
-  ctrlHud(kind === 'mortar' ? 'MORTIER' : 'NAPALM', kind === 'mortar' ? `Beweeg het doel en druk op ${padName('fire')} om 3 inslagen te kiezen · ${padName('swap')} = annuleren` : `Kies het begin van de vuurstrook (${padName('fire')}), daarna de richting (${padName('fire')}) · ${padName('swap')} = annuleren`);
+  ctrlHud(kind === 'mortar' ? 'MORTIER' : 'NAPALM', kind === 'mortar' ? `Beweeg het doel en druk op ${padName('fire')} om 3 inslagen te kiezen · ${padName('swap')} = annuleren` : `Linkerstick = verplaatsen · rechterstick = draaien · ${padName('fire')} = vuurstrook neerleggen · ${padName('swap')} = annuleren`);
+  if (kind === 'napalm') cursor.visible = false;
   G.ctrl = { owner, kind, cleanup: () => { scene.remove(cursor); scene.remove(line); for (const m of marks) scene.remove(m); },
     update(dt) {
       const b = G.world.bounds, sp = 24;
-      cur.x = clamp(cur.x + (I.move.x * sp * dt) + I.lookX * 14, b.x0, b.x1); cur.z = clamp(cur.z - (I.move.y * sp * dt) + I.lookY * 14, b.z0, b.z1);
+      if (kind === 'napalm') { cur.x = clamp(cur.x + I.move.x * sp * dt, b.x0, b.x1); cur.z = clamp(cur.z - I.move.y * sp * dt, b.z0, b.z1); nAng -= I.lookX * 1.6; }
+      else { cur.x = clamp(cur.x + (I.move.x * sp * dt) + I.lookX * 14, b.x0, b.x1); cur.z = clamp(cur.z - (I.move.y * sp * dt) + I.lookY * 14, b.z0, b.z1); }
       const g = ground(cur.x, cur.z); cursor.position.set(cur.x, g.y + 0.12, cur.z);
       const cam = G.cam; cam.position.set(C.x, H, C.z + 0.01); cam.rotation.set(-Math.PI / 2, 0, 0, 'YXZ'); cam.fov = 55; cam.updateProjectionMatrix();
       thermal(owner);
-      if (kind === 'napalm' && pts.length === 1) { const a = pts[0], d = g.clone().sub(a); d.y = 0; if (d.lengthSq() < 0.01) d.set(1, 0, 0); d.normalize(); const mid = a.clone().addScaledVector(d, 11);
-        line.visible = true; line.position.set(mid.x, a.y + 0.1, mid.z); line.scale.set(4.8, 22, 1); line.rotation.set(-Math.PI / 2, 0, Math.atan2(d.x, d.z)); }
+      const nd = new V3(-Math.sin(nAng), 0, -Math.cos(nAng));
+      if (kind === 'napalm') { line.visible = true; line.position.set(g.x, g.y + 0.1, g.z); line.scale.set(4.8, 22, 1); line.rotation.set(-Math.PI / 2, 0, Math.atan2(nd.x, nd.z)); }
       const fire = I.fire && !prevFire; prevFire = I.fire; const sw = I.swap && !prevSwap; prevSwap = !!I.swap;
       if (sw) { refund(); endCtrl(); return; }
       if (fire) {
         sfx('ui'); pts.push(g.clone());
         const mk = cursor.clone(); mk.material = cursor.material.clone(); mk.material.color.set('#ff5030'); scene.add(mk); marks.push(mk);
         if (kind === 'mortar' && pts.length >= 3) { mortarAt(owner, pts); G.onStreakUsed && G.onStreakUsed(owner, 'Mortier'); endCtrl(); }
-        else if (kind === 'napalm' && pts.length >= 2) { napalmLine(owner, pts[0], pts[1]); G.onStreakUsed && G.onStreakUsed(owner, 'Napalm'); endCtrl(); }
+        else if (kind === 'napalm') { napalmLine(owner, g.clone().addScaledVector(nd, -11), g.clone().addScaledVector(nd, 11)); G.onStreakUsed && G.onStreakUsed(owner, 'Napalm'); endCtrl(); }
       }
     } };
 }
 // autobom: rij zelf, ontploft op de vuurknop
 function rcCtrl(owner) {
   const d = spawnRC(owner); let prevFire = true, yaw = owner.yaw;
-  ctrlHud('AUTOBOM', `Rij met de linkerstick / WASD · ${padName('fire')} = ontploffen`, false);
+  ctrlHud('AUTOBOM', `Rij met de linkerstick / WASD · ${padName('jump')} = springen · ${padName('boost')} = boost · ${padName('fire')} = ontploffen`, false);
   G.ctrl = { owner, kind: 'rcxd', unit: d, cleanup: () => { if (d.alive) d.die(); removeUnit(d); },
     update(dt) {
       if (!d.alive) { endCtrl(); return; }
       const w = G.world; yaw -= (I.move.x * 2.6 * dt) + I.lookX * 0.8; d.yaw = yaw;
-      const want = I.move.y * 9.5; d.speed = lerp(d.speed, want, Math.min(1, dt * 4));
+      // boost (◯) en springen (✕)
+      d.boostCd -= dt; d.boostT -= dt;
+      if ((I.melee || I.crouch) && d.boostCd <= 0) { d.boostT = 0.9; d.boostCd = 3; sfx('jet', d.pos); }
+      if (I.jump && !d.air) { d.vy = 6.2; d.air = true; sfx('step', d.pos); }
+      const boost = d.boostT > 0, want = I.move.y * (boost ? 17 : 9.5) + (boost && I.move.y < 0.2 ? 12 : 0); d.speed = lerp(d.speed, want, Math.min(1, dt * (boost ? 7 : 4)));
+      if (boost && Math.random() < 0.7) puff(d.pos.clone().add(new V3(0, 0.25, 0)).addScaledVector(new V3(-Math.sin(yaw), 0, -Math.cos(yaw)), -0.35), '#ffb060', 0.18, 0.3, 0.1);
       const f = new V3(-Math.sin(yaw), 0, -Math.cos(yaw)); d.pos.addScaledVector(f, d.speed * dt);
-      w.collide(d.pos, 0.28, d.pos.y, 0.4, 0.3); const b = w.bounds; d.pos.x = clamp(d.pos.x, b.x0, b.x1); d.pos.z = clamp(d.pos.z, b.z0, b.z1);
-      const gy = w.groundAt(d.pos.x, d.pos.z, 0.2, d.pos.y + 0.45); if (gy > -40) { if (gy < d.pos.y - 0.05) d.pos.y = Math.max(gy, d.pos.y - dt * 9); else d.pos.y = gy; }
-      d.mesh.position.copy(d.pos); d.mesh.rotation.y = yaw; for (const wh of d.wheels) wh.rotation.x += d.speed * dt * 10;
+      // trappen op: hogere opstap dan een speler-stap, grond zoeken vanaf boven
+      w.collide(d.pos, 0.26, d.pos.y + (d.air ? 0 : 0.05), 0.36, d.air ? 0.2 : 0.5); const b = w.bounds; d.pos.x = clamp(d.pos.x, b.x0, b.x1); d.pos.z = clamp(d.pos.z, b.z0, b.z1);
+      const gy = w.groundAt(d.pos.x, d.pos.z, 0.2, d.pos.y + (d.air ? 0.2 : 0.55));
+      if (d.air) { d.vy -= 16 * dt; d.pos.y += d.vy * dt; const c = w.ceilingAt(d.pos.x, d.pos.z, 0.2, d.pos.y + 0.2); if (d.vy > 0 && d.pos.y + 0.4 > c) { d.pos.y = c - 0.4; d.vy = 0; }
+        if (gy > -40 && d.pos.y <= gy && d.vy <= 0) { d.pos.y = gy; d.air = false; d.vy = 0; sfx('land', d.pos); } }
+      else if (gy > -40) { if (gy < d.pos.y - 0.6) { d.air = true; d.vy = 0; } else if (gy < d.pos.y - 0.05) d.pos.y = Math.max(gy, d.pos.y - dt * 9); else d.pos.y = gy; }
+      if (d.pos.y < -15) { d.die(); removeUnit(d); endCtrl(); return; }
+      d.mesh.position.copy(d.pos); d.mesh.rotation.set(d.air ? clamp(-d.vy * 0.06, -0.4, 0.4) : 0, yaw, 0, 'YXZ'); for (const wh of d.wheels) wh.rotation.x += d.speed * dt * 10;
       const cam = G.cam, back = d.pos.clone().addScaledVector(f, -2.3).add(new V3(0, 1.15, 0));
       if (!w.los(d.pos.clone().add(new V3(0, 0.4, 0)), back)) back.copy(d.pos).addScaledVector(f, -0.6).add(new V3(0, 0.7, 0));
       cam.position.lerp(back, Math.min(1, dt * 10)); cam.lookAt(d.pos.x + f.x * 2, d.pos.y + 0.3, d.pos.z + f.z * 2); cam.fov = 70; cam.updateProjectionMatrix();
@@ -292,7 +334,7 @@ export function runStreak(a, key, point) {
     case 'rcxd': if (player) rcCtrl(a); else { mortarAt(a, [tgt]); } return true;
     case 'missile': if (player) missileCtrl(a); else { const g = ground(tgt.x, tgt.z); warn(g, 7, G.time + 2.4, isEnemyOfPlayer(a)); sfx('jet'); G.timers.push({ at: G.time + 2.4, fn: () => explode(g.clone().add(new V3(0, 0.4, 0)), a, 7.5, 260, 'missile', 2.2) }); G.onStreakUsed && G.onStreakUsed(a, 'Raket'); } return true;
     case 'gunship': if (player) gunshipCtrl(a); else { botGunship(a); G.onStreakUsed && G.onStreakUsed(a, 'Hemelkanon'); } return true;
-    case 'turret': spawnTurret(a); G.onStreakUsed && G.onStreakUsed(a, 'Wachtgeschut'); return true;
+    case 'turret': if (player) { if (G.place) return false; placeTurret(a, refund); } else { spawnTurret(a); G.onStreakUsed && G.onStreakUsed(a, 'Wachtgeschut'); } return true;
     case 'heli': spawnHeli(a); G.onStreakUsed && G.onStreakUsed(a, 'Helikopter'); return true;
   }
   return false;
@@ -309,6 +351,7 @@ function botGunship(a) {
 // ---------------- per frame ----------------
 export function updateStreaks(dt) {
   if (G.ctrl) { if (!G.ctrl.owner.alive) endCtrl(); else G.ctrl.update(dt); }
+  if (G.place) G.place.update(dt);
   for (const d of units.slice()) {
     if (!d.alive) { removeUnit(d); continue; }
     if (G.time > d.until && d.unit !== 'rcxd') { d.die(); removeUnit(d); continue; }
@@ -320,7 +363,7 @@ export function updateStreaks(dt) {
     for (const s of f.sprites) { const o = s.userData.o; s.position.set(f.p.x + o.x, f.p.y + 0.5 + Math.abs(Math.sin(G.time * 7 + o.x * 3)) * 0.6, f.p.z + o.z); s.scale.setScalar((1.3 + Math.sin(G.time * 11 + o.z) * 0.3) * Math.min(1, left)); }
     if ((f.tick -= dt) <= 0) { f.tick = 0.25;
       for (const a of G.actors) if (a.alive && !a.isDrone && (a.team !== f.owner.team || a === f.owner) && Math.hypot(a.pos.x - f.p.x, a.pos.z - f.p.z) < f.r && Math.abs(a.pos.y - f.p.y) < 1.6)
-        applyDamage(a, (a === f.owner ? 6 : 13) * (hasPerk(a, 'explo') ? 0.5 : 1), f.owner, 'body', new V3(0, 1, 0), 'napalm');
+        applyDamage(a, (a === f.owner ? 3 : 6.25) * (hasPerk(a, 'explo') ? 0.5 : 1), f.owner, 'body', new V3(0, 1, 0), 'napalm'); // ±25 per seconde
     }
     if (left <= 0) { for (const s of f.sprites) { scene.remove(s); s.material.dispose(); } fires.splice(i, 1); }
   }
@@ -328,7 +371,7 @@ export function updateStreaks(dt) {
     j.g.position.copy(j.start).addScaledVector(j.dir, t * 70).setY(j.start.y + 24); if (t > j.life) { scene.remove(j.g); jets.splice(i, 1); } }
 }
 export function clearStreaks() {
-  if (G.ctrl) endCtrl();
+  if (G.ctrl) endCtrl(); if (G.place) { G.place.cleanup(); G.place = null; }
   for (const d of units.slice()) removeUnit(d);
   for (const w of warns) scene.remove(w.m); warns.length = 0;
   for (const f of fires) for (const s of f.sprites) scene.remove(s); fires.length = 0;

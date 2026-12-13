@@ -7,11 +7,11 @@ import { Arms, GRIP } from './models.js';
 import { fireBullet, makeNoise, applyDamage } from './combat.js';
 import { shot, sfx } from './audio.js';
 import { flashSprite, shell, flashLight } from './fx.js';
-import { mods, useTac, useLeth, useUlt, useStreak, throwOrigin, throwVel, throwGrav, fireRocket } from './abilities.js';
+import { mods, useTac, useLeth, useAbility, useStreak, throwOrigin, throwVel, throwGrav, fireRocket } from './abilities.js';
 
 const D = Math.PI / 180;
-const STAND = 1.75, CROUCH = 1.2, SLIDE = 1.0, R = 0.34;
-const SPEED = { walk: 4.6, sprint: 7.0, ads: 2.7, crouch: 2.5 };
+const STAND = 1.75, CROUCH = 1.2, SLIDE = 1.0, PRONE = 0.62, R = 0.34;
+const SPEED = { walk: 4.6, sprint: 7.0, ads: 2.7, crouch: 2.5, prone: 1.1 };
 export const HIPR = [0.0, 0.07, -0.04];
 export const VMF = [58, 46];
 const smooth = x => x * x * (3 - 2 * x);
@@ -55,7 +55,10 @@ export class Player {
     const norm = x => !x ? null : typeof x === 'string' ? { key: x, att: null } : x;
     this.slots = [primary, secondary].map(norm).filter(Boolean).map(({ key, att }) => { const W = wstats(key, att), gk = key + '|' + (att ? SLOTS.map(s => att[s] || '').join(',') : '');
       return { key, att, W, gk, mag: W.mag, reserve: W.reserve ?? W.mag * 4 }; });
-    for (const s of this.slots) if (!this.guns[s.gk]) { const g = buildGun(s.key, false, s.att); g.visible = false; this.gunHolder.add(g); this.guns[s.gk] = g; }
+    for (const s of this.slots) if (!this.guns[s.gk]) { const g = buildGun(s.key, false, s.att); g.visible = false; this.gunHolder.add(g); this.guns[s.gk] = g;
+      const u = g.userData; if (u.laser) { // zichtbare laserstraal bij heupvuren
+        const m = new THREE.Mesh(new THREE.CylinderGeometry(0.0009, 0.0028, 3, 6), new THREE.MeshBasicMaterial({ color: u.laserCol, transparent: true, opacity: 0.55, toneMapped: false, depthWrite: false, blending: THREE.AdditiveBlending }));
+        m.rotation.x = Math.PI / 2; m.position.set(u.laser[0], u.laser[1], u.laser[2] - 1.5); g.add(m); u.beam = m; } }
     this.cur = 0; this.equip();
   }
   perk(id) { return !!(this.perks && this.perks.includes(id)); }
@@ -63,6 +66,7 @@ export class Player {
   get W() { return this.slot.W; }
   get gun() { return this.guns[this.slot.gk]; }
   equip() {
+    this.burstLeft = 0;
     for (const k in this.guns) this.guns[k].visible = false;
     const g = this.gun; g.visible = true; g.userData.muzzleO.add(this.flash); this.resetMag();
   }
@@ -72,13 +76,14 @@ export class Player {
     this.mantle = null; this.climb = null; this.zipR = null; this.reloadT = -1; this.swapT = -1; this.adsK = 0; this.recPend.set(0, 0); this.recRet.set(0, 0); this.bloom = 0; this.lastHit = -9; this.streak = 0;
     for (const sl of this.slots) { sl.mag = sl.W.mag; sl.reserve = sl.W.reserve ?? sl.W.mag * 4; }
     this.cur = 0; this.equip(); this.swapT = 0; this.swapTo = -1; this.spawnT = G.time; this.throwT = -1; this.sprinting = false; this.sprintOut = 0; this.prevFire = false; this.snapT = 0; this.ads = false; this.eyeY = 1.62; this.camY = this.pos.y + 1.62; this.meleeT = -1; this.aimThrow = null; this.hideArc();
+    this.nextShot = 0; this.lastShot = -9; this.shots = 0; this.prone = false; this.proneHold = 0; this.cycleT = -1; this.flashT = 0;
     resetTouchAds();
   }
   forward(out = new V3()) { const cp = Math.cos(this.pitch); return out.set(-Math.sin(this.yaw) * cp, Math.sin(this.pitch), -Math.cos(this.yaw) * cp); }
   onHurt(dmg, attacker, dir) {
     const vh = this.perks && this.perks.includes('vast') ? 0.3 : 1;
     this.flinch = Math.min(1, dmg / 40) * vh; rumble(0.6, 0.3, 160); sfx('hurt');
-    if (attacker) G.onPlayerHurt && G.onPlayerHurt(attacker.pos);
+    if (attacker && attacker.pos) G.onPlayerHurt && G.onPlayerHurt(attacker.pos);
     this.pitch += rand(0.004, 0.012) * vh; this.yaw += rand(-0.01, 0.01) * vh;
   }
 
@@ -91,12 +96,17 @@ export class Player {
       if (G.time - this.lastHit > (this.perk('taai') ? 2.5 : 4) && this.hp < 100) this.hp = Math.min(100, this.hp + 45 * dt);
       return; }
     const W = this.W, w = G.world, md = this.md = mods(this);
-    if (I.ult) useUlt(this); if (I.streak) useStreak(this);
+    if (this.kit && this.arms.char !== this.kit.char) this.arms.setChar(this.kit.char, this.team ? 1 : 0);
+    if (I.ult) { const m = I.move, f = -Math.sin(this.yaw), fz = -Math.cos(this.yaw), r = Math.cos(this.yaw), rz = -Math.sin(this.yaw);
+      useAbility(this, { dir: Math.hypot(m.x, m.y) > 0.25 ? new V3(f * m.y + r * m.x, 0, fz * m.y + rz * m.x) : null }); }
+    if (I.streak) useStreak(this);
     this.throwInput(dt); if (I.melee) this.startMelee();
     // --- richten met hulp ---
     let lx = I.lookX, ly = I.lookY;
     const adsTarget = this.wantAds();
-    const sens = lerp(1, G.settings.adsSens * (I.mode === 'kbm' ? 1 : 0.9), this.adsK) * (1 - 0.35 * this.adsK * (this.slot.key === 'm4' || this.slot.key === 'ak' ? 0.4 : 0));
+    // gevoeligheid bij richten per vizier (ijzer/red dot, 2-3x, sluipschutterskijker); hoe meer zoom, hoe trager
+    const zoom = W.zoom || 1.2, zf = Math.max(1, zoom / 1.22), optSens = W.scope ? G.settings.adsScope : zoom >= 1.7 ? G.settings.adsAcog : G.settings.adsSens;
+    const sens = lerp(1, (optSens ?? 0.85) * Math.pow(1 / zf, 0.9) * (I.mode === 'kbm' ? 1 : 0.9), this.adsK) * (1 - 0.35 * this.adsK * (this.slot.key === 'm4' || this.slot.key === 'ak' ? 0.4 : 0));
     lx *= sens * md.look; ly *= sens * md.look;
     const assist = G.settings.assist && I.mode !== 'kbm';
     let tgt = null;
@@ -105,9 +115,10 @@ export class Player {
       lx *= tgt.slow; ly *= tgt.slow;
       // zachte magnetische correctie als speler of doel beweegt
       const moving = Math.hypot(I.move.x, I.move.y) > 0.2 || tgt.a.vel.lengthSq() > 1;
-      if (moving) { const k = Math.min(1, dt * (this.adsK > 0.5 ? 5 : 2.4)) * tgt.pull; this.yaw += tgt.dyaw * k; this.pitch += tgt.dpitch * k * 0.6; }
+      // bij veel zoom (3x, kijker) veel minder trekken: anders schiet het beeld heen en weer met het doel mee
+      if (moving) { const k = Math.min(1, dt * (this.adsK > 0.5 ? 5 : 2.4)) * tgt.pull * (this.adsK > 0.5 ? 1 / (zf * zf) : 1); this.yaw += tgt.dyaw * k; this.pitch += tgt.dpitch * k * 0.6; }
     }
-    if (adsTarget && !this.ads && assist && tgt && tgt.ang < 9 * D) { this.snapT = 0.16; this.snapTarget = tgt.a; }
+    if (adsTarget && !this.ads && assist && tgt && tgt.ang < 9 * D / zf && zf < 1.6) { this.snapT = 0.16; this.snapTarget = tgt.a; }
     this.ads = adsTarget;
     if (this.snapT > 0) { this.snapT -= dt; if (tgt && tgt.a === this.snapTarget) { const k = Math.min(1, dt * 16); this.yaw += tgt.dyaw * k; this.pitch += tgt.dpitch * k; } }
     this.yaw -= lx; this.pitch = clamp(this.pitch - ly, -1.45, 1.45);
@@ -118,14 +129,19 @@ export class Player {
     this.bloom = Math.max(0, this.bloom - dt * (this.ads ? 9 : 5));
 
     // --- bewegen ---
-    if (I.crouch) this.toggleCrouch();
+    if (I.crouch) { if (this.prone) { this.prone = false; this.crouched = true; this.proneHold = -99; } else this.toggleCrouch(); }
+    // liggen: bukknop vasthouden
+    if (I.crouchHeld && this.onGround && this.slideT <= 0 && !this.climb && !this.zipR && !this.mantle) {
+      this.proneHold += dt; if (this.proneHold > 0.38 && !this.prone) { this.prone = true; this.crouched = true; this.sprinting = false; sfx('land'); this.kz.v += 0.5; this.land.v -= 0.15; }
+    } else if (!I.crouchHeld) this.proneHold = 0;
+    if (this.prone && I.sprint && I.move.y > 0.5 && !this.ads) { this.prone = false; this.crouched = true; }
     const mv = I.move, moveMag = Math.hypot(mv.x, mv.y);
     const wantSprint = I.sprint && mv.y > 0.5 && !this.ads && this.reloadT < 0 && !this.crouched && this.onGround;
     if (wantSprint && !this.sprinting && !(I.fire && G.time - this.lastShot < 0.25)) this.sprinting = true;
-    if (this.sprinting && (!I.sprint || mv.y < 0.4 || this.ads || this.crouched)) { this.sprinting = false; this.sprintOut = this.perk('licht') ? 0.04 : 0.16; }
-    if (this.sprinting && I.fire) { this.sprinting = false; this.sprintOut = this.perk('licht') ? 0.03 : 0.14; }
+    if (this.sprinting && (!I.sprint || mv.y < 0.4 || this.ads || this.crouched)) { this.sprinting = false; this.sprintOut = (this.perk('licht') ? 0.04 : 0.16) * (W.sprintOut || 1); }
+    if (this.sprinting && I.fire) { this.sprinting = false; this.sprintOut = (this.perk('licht') ? 0.03 : 0.14) * (W.sprintOut || 1); }
     this.sprintOut = Math.max(0, this.sprintOut - dt);
-    let speed = this.sprinting ? SPEED.sprint : this.crouched ? SPEED.crouch : SPEED.walk;
+    let speed = this.sprinting ? SPEED.sprint : this.prone ? SPEED.prone : this.crouched ? SPEED.crouch : SPEED.walk;
     speed = lerp(speed, Math.min(speed, SPEED.ads), this.adsK) * W.move * md.speed;
     const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw), rx = Math.cos(this.yaw), rz = -Math.sin(this.yaw);
     let wx = (fx * mv.y + rx * mv.x) * speed, wz = (fz * mv.y + rz * mv.x) * speed;
@@ -134,7 +150,11 @@ export class Player {
       if (this.slideT <= 0) { if (!I.crouchHeld && w.ceilingAt(this.pos.x, this.pos.z, R * 0.9, this.pos.y + 0.3) >= this.pos.y + STAND) this.crouched = false; else this.height = CROUCH; }
     }
     if (this.lunge) { wx = this.lunge.x; wz = this.lunge.z; }
-    const acc = this.onGround ? (this.slideT > 0 || this.lunge ? 30 : 13) : 2.5;
+    // vaardigheden: Lynx-dash en Ram-stormloop
+    let abMove = false;
+    if (this.dashT > 0) { this.dashT -= dt; abMove = true; wx = this.dashDir.x * 34; wz = this.dashDir.z * 34; if (this.dashT <= 0) { this.vel.x = this.dashDir.x * 7.5; this.vel.z = this.dashDir.z * 7.5; abMove = false; wx = this.vel.x; wz = this.vel.z; } else { this.vel.x = wx; this.vel.z = wz; } }
+    if (this.chargeT > 0) { this.chargeT -= dt; abMove = true; this.sprinting = true; wx = this.chargeDir.x * 14; wz = this.chargeDir.z * 14; if (this.chargeT <= 0) { this.chargeT = 0; this.sprinting = false; this.sprintOut = 0.12; } }
+    const acc = abMove ? 40 : this.onGround ? (this.slideT > 0 || this.lunge ? 30 : 13) : 2.5;
     this.vel.x = damp(this.vel.x, wx, acc, dt); this.vel.z = damp(this.vel.z, wz, acc, dt);
     this.travHint = '';
     if (this.zipR) this.updateZip(dt);
@@ -145,11 +165,12 @@ export class Player {
       if (I.jump) {
         if (zipNear) this.startZip(zipNear);
         else {
-          if (this.onGround && !this.mantle) {
+          if (this.prone) { this.prone = false; this.crouched = true; }
+          else if (this.onGround && !this.mantle) {
             if (this.crouched && this.slideT <= 0) this.toggleCrouch();
             else { if (this.slideT > 0) { this.slideT = 0; this.crouched = false; this.height = STAND; } this.vel.y = 5.4; this.onGround = false; sfx('step'); }
           }
-          this.tryMantle();
+          if (!this.prone && !this.crouched) this.tryMantle();
         }
       }
       if (!this.zipR) {
@@ -165,13 +186,13 @@ export class Player {
       }
     }
     // hoogte (bukken/sliden) met plafondcontrole
-    const th = this.slideT > 0 ? SLIDE : this.crouched ? CROUCH : STAND;
+    const th = this.slideT > 0 ? SLIDE : this.prone ? PRONE : this.crouched ? CROUCH : STAND;
     if (th > this.height && w.ceilingAt(this.pos.x, this.pos.z, R * 0.9, this.pos.y + 0.3) < this.pos.y + th) { this.crouched = true; }
     else this.height = damp(this.height, th, 14, dt);
     this.eyeY = this.height - 0.13;
     // voetstappen
     const hs = Math.hypot(this.vel.x, this.vel.z);
-    if (this.onGround && this.slideT <= 0) { this.stepD += hs * dt; const st = this.sprinting ? 2.4 : 1.9; if (this.stepD > st) { this.stepD = 0; if (!this.crouched) { sfx('step'); if (!this.perk('stil')) makeNoise(this, this.sprinting ? 16 : 9); } } }
+    if (this.onGround && this.slideT <= 0) { this.stepD += hs * dt; const st = this.sprinting ? 2.4 : 1.9; if (this.stepD > st) { this.stepD = 0; if (!this.crouched) { const lynx = this.kit && this.kit.char === 'lynx'; sfx(lynx ? 'stepQ' : 'step'); if (!this.perk('stil') && !lynx) makeNoise(this, this.sprinting ? 16 : 9); } } }
 
     // --- wapen ---
     this.weapon(dt);
@@ -184,14 +205,14 @@ export class Player {
     const bobCam = Math.sin(this.bob * 2) * 0.006 * this.bobAmp * (1 - this.adsK * 0.8);
     this.shake = Math.max(0, (this.shake || 0) - dt * 1.4); const sh = this.shake * this.shake * 0.08, stun = this.stunUntil > G.time ? 0.03 : 0;
     cam.rotation.set(this.pitch + bobCam + this.land.x * 0.5 + rand(-sh, sh) + Math.sin(G.time * 2.1) * stun, this.yaw + rand(-sh, sh) + Math.sin(G.time * 1.3) * stun * 1.5, this.camRoll + Math.sin(G.time * 40) * this.flinch * 0.01 + Math.sin(G.time * 1.7) * stun, 'YXZ');
-    const fovBase = G.settings.fov, zoom = W.zoom || 1.2;
-    cam.fov = damp(cam.fov, lerp(fovBase, fovBase / zoom, this.adsK) + (this.sprinting ? 4 : 0) + (this.slideT > 0 ? 6 : 0), 14, dt); cam.updateProjectionMatrix();
+    const fovBase = G.settings.fov;
+    cam.fov = damp(cam.fov, lerp(fovBase, fovBase / zoom, this.adsK) + (this.sprinting ? 4 : 0) + (this.slideT > 0 ? 6 : 0) + (this.dashT > 0 ? 12 : 0) + (this.chargeT > 0 ? 9 : 0), 14, dt); cam.updateProjectionMatrix();
     this.vmCam.fov = lerp(VMF[0], VMF[1], this.adsK); this.vmCam.aspect = cam.aspect; this.vmCam.updateProjectionMatrix();
     this.viewmodel(dt);
     // gezondheid herstelt na 4 s zonder schade
     if (G.time - this.lastHit > (this.perk('taai') ? 2.5 : 4) && this.hp < 100) this.hp = Math.min(100, this.hp + 45 * dt);
   }
-  canAct() { return this.swapT < 0 && (this.throwT === undefined || this.throwT < 0) && !this.mantle && !this.climb && !(this.meleeT >= 0); }
+  canAct() { return this.swapT < 0 && (this.throwT === undefined || this.throwT < 0) && !this.mantle && !this.climb && !(this.meleeT >= 0) && !(this.chargeT > 0); }
   // ---------------- ladders ----------------
   findLadder(mv) {
     const W = G.world; if (!W.ladders.length || this.slideT > 0) return false;
@@ -368,7 +389,7 @@ export class Player {
   // ---------------- schieten, herladen, wisselen ----------------
   weapon(dt) {
     const S = this.slot, W = this.W;
-    if ((I.swap || (I.slot >= 0 && I.slot !== this.cur)) && this.swapT < 0 && this.slots.length > 1) { this.swapTo = I.slot >= 0 ? I.slot : 1 - this.cur; this.swapT = 0; this.reloadT = -1; this.resetMag(); sfx('swap'); }
+    if (!G.place && (I.swap || (I.slot >= 0 && I.slot !== this.cur)) && this.swapT < 0 && this.slots.length > 1) { this.swapTo = I.slot >= 0 ? I.slot : 1 - this.cur; this.swapT = 0; this.reloadT = -1; this.resetMag(); sfx('swap'); }
     if (this.swapT >= 0) {
       const prev = this.swapT; this.swapT += dt / (this.perk('snel') ? 0.38 : 0.55);
       if (prev < 0.45 && this.swapT >= 0.45 && this.swapTo >= 0) { this.cur = this.swapTo; this.swapTo = -1; this.equip(); }
@@ -380,13 +401,16 @@ export class Player {
     this.updateMelee(dt);
     if (this.aimThrow) this.throwT = Math.min(0.26, Math.max(0, this.throwT) + dt / 0.5);
     else if (this.throwT >= 0) { this.throwT += dt / 0.5; if (this.throwT >= 1) this.throwT = -1; }
-    const can = !(this.meleeT >= 0) && this.reloadT < 0 && this.swapT < 0 && this.throwT < 0 && !this.mantle && !this.sprinting && this.sprintOut <= 0 && G.time - (this.spawnT || 0) > 0.3;
+    const can = !G.place && !(this.meleeT >= 0) && this.reloadT < 0 && this.swapT < 0 && this.throwT < 0 && !this.mantle && !this.sprinting && this.sprintOut <= 0 && G.time - (this.spawnT || 0) > 0.3;
     const pressed = I.fire && !this.prevFire;
-    if (I.fire && can && G.time >= this.nextShot) {
+    if (this.burstLeft > 0) { // rest van een burst afvuren, ook als je de knop al los hebt gelaten
+      if (!can || S.mag <= 0) this.burstLeft = 0;
+      else if (G.time >= this.nextShot) { this.burstLeft--; this.fire(); this.nextShot = G.time + (this.burstLeft > 0 ? 0.062 : 0.25); }
+    } else if (I.fire && can && G.time >= this.nextShot) {
       let go = W.auto || pressed;
       if (!W.auto && !pressed && I.mode !== 'kbm' && G.time >= this.nextShot + 0.06) go = true; // vasthouden op touch/controller = snel enkelvuur
       if (go) {
-        if (S.mag > 0) this.fire(); else if (pressed) { sfx('empty'); this.nextShot = G.time + 0.25; if (S.reserve > 0) this.startReload(); }
+        if (S.mag > 0) { this.fire(); if (W.burst) { this.burstLeft = W.burst - 1; this.nextShot = G.time + 0.062; } } else if (pressed) { sfx('empty'); this.nextShot = G.time + 0.25; if (S.reserve > 0) this.startReload(); }
       }
     }
     if (!I.fire) this.shots = 0;
@@ -398,7 +422,7 @@ export class Player {
     const S = this.slot, W = this.W, ads = this.adsK > 0.6;
     S.mag--; this.nextShot = G.time + W.rate / this.md.rate; this.lastShot = G.time; this.shots++;
     const moving = Math.hypot(this.vel.x, this.vel.z) > 1, air = !this.onGround;
-    let spr = lerp(W.spread[0] * (this.perk('vast') ? 0.7 : 1), W.spread[1], this.adsK) * (moving ? 1.35 : 1) * (air ? 2.2 : 1) * (this.crouched ? 0.82 : 1) + this.bloom;
+    let spr = lerp(W.spread[0] * (this.perk('vast') ? 0.7 : 1), W.spread[1], this.adsK) * (moving ? 1.35 : 1) * (air ? 2.2 : 1) * (this.prone ? 0.6 : this.crouched ? 0.82 : 1) + this.bloom;
     if (this.shots === 1 && ads) spr *= 0.3;
     if (W.scope && this.adsK < 0.95) spr = Math.max(spr, W.spread[0]); // sluipschutter: alleen raak als je helemaal door de kijker kijkt
     this.bloom = Math.min(W.spread[0], this.bloom + W.spread[0] * (ads ? 0.04 : 0.18));
@@ -411,7 +435,7 @@ export class Player {
     else if (W.pellets) { for (let i = 0; i < W.pellets; i++) fireBullet(this, cam.position.clone(), spreadDir(spr), S.key, from, i < 3, W); }
     else fireBullet(this, cam.position.clone(), spreadDir(spr), S.key, from, this.shots % 2 === 1, W);
     // terugslag volgens een vast patroon per wapen: eerst omhoog, dan een voorspelbare zwaai opzij
-    const k = (ads ? 0.78 : 1) * (this.crouched ? 0.85 : 1) * (this.md.recoil || 1), n = this.shots, pat = W.pat || [0, 0, 0];
+    const k = (ads ? 0.78 : 1) * (this.prone ? 0.62 : this.crouched ? 0.85 : 1) * (this.md.recoil || 1), n = this.shots, pat = W.pat || [0, 0, 0];
     const up0 = W.rec[0] * D * k * rand(0.92, 1.06) * (n <= 4 ? 1.15 : 1);
     const side = (W.recBias + Math.sin(n * pat[0] + pat[1]) * pat[2] + rand(-0.3, 0.3)) * W.rec[1] * D * k;
     this.recPend.x += up0; this.recPend.y += side; this.recRet.x += up0 * 0.4; this.recRet.y += side * 0.4;
@@ -421,14 +445,16 @@ export class Player {
     const u = this.gun.userData;
     if (u.slide) this.slideKick = 1;
     if (W.bolt || W.pump) this.cycleT = 0;
-    const fl = W.quiet ? 0.45 : 1;
-    this.flash.visible = true; this.flash.scale.setScalar(rand(0.09, 0.13) * (W.pistol ? 0.8 : 1) * fl * (ads ? 0.55 : 1)); this.flash.material.rotation = rand(0, 6); this.flashT = 0.04;
-    if (!W.quiet) flashLight(this.pos.clone().setY(this.camY).addScaledVector(f, 1.2), 2.5, 7);
+    const fl = W.quiet ? 0.45 : W.flashHide ? 0.6 : 1;
+    this.flash.visible = true; this.flash.scale.setScalar(rand(0.09, 0.13) * (W.pistol ? 0.8 : 1) * fl * (ads ? 0.42 : 1)); this.flash.material.rotation = rand(0, 6); this.flashT = 0.04;
+    // bij richten zit de flits op de vizierlijn voor de korrel (in plaats van onder het wapen door te schijnen)
+    { const mz = u.muzzle; if (ads) this.flash.position.set(-mz[0], u.sightY - mz[1], -0.06); else this.flash.position.set(0, 0, -0.03); }
+    if (!W.quiet && !W.flashHide) flashLight(this.pos.clone().setY(this.camY).addScaledVector(f, 1.2), 2.5, 7);
     if (W.shell && !W.bolt && !W.pump) { const ep = this.gun.localToWorld(new V3(...u.eject)); shell(this.vmScene, ep, new V3(rand(1.2, 2), rand(1, 1.8), rand(0.2, 0.8))); }
     shot(W.snd, null, W.quiet); rumble(W.pistol ? 0.2 : W.rocket || W.bolt ? 0.8 : 0.35, 0.5, W.rocket ? 200 : 70);
     makeNoise(this, W.quiet ? 16 : 45); this.quiet = !!W.quiet;
   }
-  startReload() { this.cycleT = -1; this.cyc = false; this.reloadT = 0; this.reloadEmpty = this.slot.mag === 0; this.reloadDur = (this.reloadEmpty ? this.W.reloadEmpty : this.W.reload) / (this.md ? this.md.reload : 1); this.rs = {}; this.sprinting = false; }
+  startReload() { this.burstLeft = 0; this.cycleT = -1; this.cyc = false; this.reloadT = 0; this.reloadEmpty = this.slot.mag === 0; this.reloadDur = (this.reloadEmpty ? this.W.reloadEmpty : this.W.reload) / (this.md ? this.md.reload : 1); this.rs = {}; this.sprinting = false; }
   reloading(dt) {
     const prev = this.reloadT; this.reloadT += dt / this.reloadDur; const u = this.reloadT, at = x => prev < x && u >= x;
     if (at(0.13)) sfx('magout'); if (at(0.64)) sfx('magin');
@@ -481,6 +507,9 @@ export class Player {
     else { p.x += -0.04 * sprintK; p.y += -0.035 * sprintK; p.z += 0.05 * sprintK; e.y += 0.85 * sprintK; e.x += -0.28 * sprintK; e.z += 0.45 * sprintK; }
     // sliden: wapen kantelen
     if (this.slideT > 0) e.z += 0.25;
+    // kruipen: wapen zakt weg en wiebelt
+    this.crawlK = damp(this.crawlK || 0, this.prone && hs > 0.4 && !this.ads ? 1 : 0, 8, dt);
+    if (this.crawlK > 0.01) { const c = this.crawlK; p.y -= 0.06 * c; p.x -= 0.03 * c; e.z += (0.35 + Math.sin(this.bob * 1.3) * 0.12) * c; e.x += 0.2 * c; }
     // wisselen
     if (this.swapT >= 0) { const s = this.swapT < 0.45 ? smooth(this.swapT / 0.45) : 1 - smooth((this.swapT - 0.45) / 0.55); p.y -= 0.3 * s; e.x -= 0.9 * s; e.z += 0.3 * s; }
     let throwHand = null;
@@ -512,6 +541,7 @@ export class Player {
     const scoped = !!W.scope && this.adsK > 0.88 && this.reloadT < 0;
     if (scoped !== this.scoped) { this.scoped = scoped; document.body.classList.toggle('scoped', scoped); }
     g.visible = !scoped; this.arms.root.visible = !scoped;
+    if (g.userData.beam) g.userData.beam.visible = this.adsK < 0.4 && !this.sprinting && this.reloadT < 0;
     g.position.copy(p); g.rotation.copy(e);
     this.flashT -= dt; if (this.flashT <= 0) this.flash.visible = false;
     // armen volgen het lichaam iets mee

@@ -13,6 +13,7 @@ function raySphere(o, d, p, r) {
 // trefbollen van een actor (bots: uit het skelet; speler: uit positie en hoogte)
 export function zonesOf(a, out = []) {
   out.length = 0;
+  if (a.zones) return a.zones(out);
   if (a.soldier) {
     const B = a.soldier.bones;
     for (const [bn, r, z, off] of HITZONES) { const p = B[bn].getWorldPosition(new V3()); p.y += off; out.push([p, r, z]); }
@@ -31,7 +32,7 @@ export function traceShot(shooter, o, d, max = 220) {
     if (a === shooter || !a.alive || a.team === shooter.team) continue;
     c.set(a.pos.x, a.pos.y + a.height * 0.55, a.pos.z);
     const t = tmp.subVectors(c, o).dot(d); if (t < 0 || t > best + 1) continue;
-    tmp.copy(o).addScaledVector(d, t); if (tmp.distanceTo(c) > 1.25) continue;
+    tmp.copy(o).addScaledVector(d, t); if (tmp.distanceTo(c) > (a.hitR || 1.25)) continue;
     for (const [p, r, z] of zonesOf(a, zbuf)) { const tt = raySphere(o, d, p, r); if (tt > 0 && tt < best) { best = tt; hitA = a; zone = z; } }
   }
   return { t: best, actor: hitA, zone, world: hitA ? null : wh, point: o.clone().addScaledVector(d, best) };
@@ -58,6 +59,7 @@ export function fireBullet(shooter, o, d, wkey, from, showTracer = true, Wst = n
     const b = h.world.box;
     impact(h.world.point, h.world.normal, b.surf, !b.glass);
     if (Math.random() < 0.3) sfx(b.surf === 'metal' ? 'metal' : 'impact', h.world.point);
+    if (b.wallRef) { G.hitWall && G.hitWall(b.wallRef, damageAt(W, travelled + h.t) * mul * (W.pellets ? 1.5 : 1), shooter); break; }
     if (b.glass) { G.breakGlass && G.breakGlass(b, d); mul *= 0.92; travelled += h.t + 0.02; start = h.point.clone().addScaledVector(d, 0.02); continue; }
     if (b.barrel) { G.hitBarrel && G.hitBarrel(b.barrel, damageAt(W, travelled + h.t) * mul, shooter); break; }
     if (b.pen && pens < 2 && !W.rocket) {

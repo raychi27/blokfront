@@ -22,7 +22,7 @@ export function initFx(sc) {
   DECAL = new THREE.MeshBasicMaterial({ map: decalTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 });
 }
 const trGeo = new THREE.CylinderGeometry(0.012, 0.012, 1, 4, 1, true).rotateX(Math.PI / 2).translate(0, 0, -0.5);
-export function flashSprite() { const s = new THREE.Sprite(FLASH.clone()); s.material.depthTest = false; return s; }
+export function flashSprite() { const s = new THREE.Sprite(FLASH.clone()); s.material.depthTest = true; s.renderOrder = 5; return s; }
 export function tracer(a, b, speed = 380, w = 1) {
   const len = a.distanceTo(b); if (len < 1) return;
   const m = new THREE.Mesh(trGeo, TR); m.position.copy(a); m.lookAt(b); m.scale.set(w, w, 0.01); scene.add(m);

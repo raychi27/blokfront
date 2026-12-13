@@ -105,8 +105,9 @@ export function pollInput(dt) {
       navCd -= dt;
       let dir = null;
       if (b(12) || sy < -0.6) dir = 'up'; else if (b(13) || sy > 0.6) dir = 'down'; else if (b(14) || sx < -0.6) dir = 'left'; else if (b(15) || sx > 0.6) dir = 'right';
-      if (dir && navCd <= 0) { navCd = 0.2; menuNav && menuNav(dir); } if (!dir) navCd = 0;
+      if (dir && navCd <= 0) { navCd = navCd < -0.5 ? 0.32 : 0.16; menuNav && menuNav(dir); } if (!dir) navCd = -1;
       if (pressed(0)) menuNav && menuNav('ok'); if (pressed(1)) menuNav && menuNav('back'); if (pressed(9)) I.pause = true;
+      if (pressed(4) || pressed(6)) menuNav && menuNav('tabL'); if (pressed(5) || pressed(7)) menuNav && menuNav('tabR'); if (pressed(2)) menuNav && menuNav('alt');
       if (Math.abs(rx) + Math.abs(ry) > 0) menuNav && menuNav('scroll', ry * dt * 900);
     }
     padPrev = p.buttons.map((x, i) => b(i));
@@ -117,7 +118,7 @@ export function pollInput(dt) {
   if (isTouch) {
     if (touch.move.x || touch.move.y) { mx = touch.move.x; my = touch.move.y; }
     lx += touch.look.x * 0.0042 * S.touchSens; ly += touch.look.y * 0.0042 * S.touchSens; touch.look.x = touch.look.y = 0;
-    if (touch.fire) fire = true; if (touch.ads) ads = true; if (touch.sprint) sprint = true; if (touch.tac) tacHeld = true; if (touch.leth) lethHeld = true;
+    if (touch.fire) fire = true; if (touch.ads) ads = true; if (touch.crouch) crouchHeld = true; if (touch.sprint) sprint = true; if (touch.tac) tacHeld = true; if (touch.leth) lethHeld = true;
     if (touch.move.y > 0.88 && Math.hypot(touch.move.x, touch.move.y) > 0.92) sprint = true;
   }
   const m = Math.hypot(mx, my); if (m > 1) { mx /= m; my /= m; }
@@ -158,7 +159,7 @@ function setupTouch() {
   btn('tFire2', () => { touch.fire = true; }, () => { touch.fire = false; }, true);
   btn('tAds', () => { touch.ads = !touch.ads; $('tAds').classList.toggle('act', touch.ads); });
   btn('tJump', () => { edge.jump = true; }, null, true);
-  btn('tCrouch', () => { edge.crouch = true; }, null, true);
+  btn('tCrouch', () => { edge.crouch = true; touch.crouch = true; }, () => { touch.crouch = false; }, true);
   btn('tReload', () => { edge.reload = true; touch.use = true; }, () => { touch.use = false; });
   btn('tSwap', () => { edge.swap = true; });
   btn('tPause', () => { edge.pause = true; });

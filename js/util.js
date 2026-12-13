@@ -17,15 +17,15 @@ export const G = {
 
 // controller-indelingen (standaard gamepad-nummering, PlayStation-namen)
 export const PAD_NAMES = ['✕', '◯', '▢', '△', 'L1', 'R1', 'L2', 'R2', 'Share', 'Options', 'L3', 'R3', 'D-pad ↑', 'D-pad ↓', 'D-pad ←', 'D-pad →'];
-export const PAD_ACTIONS = [['fire', 'Schieten'], ['ads', 'Richten'], ['jump', 'Springen'], ['crouch', 'Bukken / sliden'], ['reload', 'Herladen'], ['swap', 'Wapen wisselen'],
-  ['sprint', 'Sprinten'], ['melee', 'Mes / takedown'], ['tac', 'Tactisch'], ['leth', 'Dodelijk'], ['ult', 'Ultimate'], ['streak', 'Killstreak']];
+export const PAD_ACTIONS = [['fire', 'Schieten'], ['ads', 'Richten'], ['jump', 'Springen'], ['crouch', 'Bukken / sliden / liggen'], ['reload', 'Herladen'], ['swap', 'Wapen wisselen'],
+  ['sprint', 'Sprinten'], ['melee', 'Mes / takedown'], ['tac', 'Tactisch'], ['leth', 'Dodelijk'], ['ult', 'Vaardigheid'], ['streak', 'Killstreak']];
 export const PAD_PRESETS = {
   standaard: { fire: 7, ads: 6, jump: 0, crouch: 1, reload: 2, swap: 3, sprint: 10, melee: 11, tac: 4, leth: 5, ult: 12, streak: 15 },
   tactisch: { fire: 7, ads: 6, jump: 0, crouch: 11, reload: 2, swap: 3, sprint: 10, melee: 1, tac: 4, leth: 5, ult: 12, streak: 15 },
 };
 const KEY = 'blokfront3';
 export const DEFAULTS = {
-  sens: 1, padSens: 1, touchSens: 1, adsSens: 0.85, fov: 85, gfx: 'normaal', sound: true, assist: true,
+  sens: 1, padSens: 1, touchSens: 1, adsSens: 0.85, adsAcog: 0.85, adsScope: 0.85, fov: 85, gfx: 'normaal', sound: true, assist: true,
   invertY: false, primary: 'm4', secondary: 'pistol', diff: 'normal', xp: 0, best: 0, char: 'flits', tac: 'flash', leth: 'frag', mode: 'tdm', map: 'nexus', events: true,
 };
 function merge(s) {

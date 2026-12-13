@@ -5,18 +5,19 @@ import { G, $, V3, loadSave, save, cloudInit, rand, pick, clamp, lerp, SHIELD, P
 import { audioInit, setVolume, sfx } from './audio.js';
 import { buildMap, buildSky, MAPS } from './world.js';
 import { MODES, initModes, clearMarks, updateMarks } from './modes.js';
-import { loadCharacters, TEAMS } from './models.js';
+import { loadCharacters, TEAMS, setSoldierTeam, makeSoldier, CLIPS } from './models.js';
 import { initFx, updateFx, clearFx } from './fx.js';
 import { I, initInput, pollInput, lock, unlock, isTouch } from './input.js';
 import { Player } from './player.js';
 import { Bot, BOT_NAMES } from './bots.js';
-import { WEAPONS, PRIMARIES, SECONDARIES, ATT, SLOTS, slotsFor, attUnlockLevel, wstats, WMAX, wxpFor } from './guns.js';
+import { WEAPONS, PRIMARIES, SECONDARIES, ATT, SLOTS, slotsFor, attOptions, attUnlockLevel, wstats, WMAX, wxpFor, buildGun, MAX_ATT, KLASSE, KLASSE_NAAM } from './guns.js';
 import { PERKS, PERK_SLOTS, chosenAtt, chosenPerks, attUnlocked, perkUnlocked, weaponLevel, wxp, myLevel, plevel, pxpFor, PMAX, levelProgress, addWeaponXP, addPlayerXP } from './progress.js';
 import { STYLES } from './bots.js';
 import { dropAmmo } from './abilities.js';
 import { initEvents, setupEvents, updateEvents, clearEvents } from './events.js';
 import { resetProps } from './props.js';
-import { CHARS, TACS, LETHS, STREAKS, streakCost, makeKit, resetKit, updateKit, onKillCredit, initAbilities, updateAbilities, clearAbilities, itemName, ultActive, mods, hookWorld } from './abilities.js';
+import { range, initRange, clearRange } from './range.js';
+import { CHARS, TACS, LETHS, STREAKS, streakCost, makeKit, resetKit, updateKit, onKillCredit, initAbilities, updateAbilities, clearAbilities, itemName, mods, hookWorld } from './abilities.js';
 
 G.settings = loadSave();
 cloudInit(() => { try { setVolume(); applyGfx(); if (cam) { cam.fov = G.settings.fov; cam.updateProjectionMatrix(); } if (panel) showPanel(panel); } catch (e) {} });
@@ -59,6 +60,7 @@ async function boot() {
   for (const b of G.bots) { b.spawn({ ...pick(W.spawns.mid), y: 0, yaw: 0 }); b.S.root.position.set(rand(-5, 5), 0, rand(-5, 5)); }
   renderer.compile(scene, cam); for (const b of G.bots) { b.alive = false; b.S.root.visible = false; }
   initModes({ get player() { return player; }, banner, popup, addFeedText, endMatch: (t, w) => endMatch(t, w), resetRound });
+  initRange({ get player() { return player; }, banner, popup, openLoadout: () => { if (G.state !== 'play') return; pause(); fromRack = true; actions.loadout(); } });
   initInput(canvas, menuNav);
   G.onPad = on => { updatePadBadge(); document.body.classList.toggle('pad', on && I.mode === 'pad'); };
   updatePadBadge();
@@ -111,8 +113,8 @@ function resize() {
 
 // ---------------- wedstrijd ----------------
 function pickSpawn(actor, first) {
-  const team = actor.team, def = G.match && G.match.def, side = def && def.spawnTeam ? def.spawnTeam(team) : team;
-  const list = first ? W.spawns[side] : [...W.spawns[side], ...W.spawns.mid];
+  const team = actor.team, def = G.match && G.match.def, ffa = !!(def && def.ffa), side = ffa ? 0 : def && def.spawnTeam ? def.spawnTeam(team) : team;
+  const list = ffa ? [...W.spawns[0], ...W.spawns[1], ...W.spawns.mid] : first ? W.spawns[side] : [...W.spawns[side], ...W.spawns.mid];
   let best = null, bs = -1e9;
   for (const s of list) {
     if (first && s.used) continue;
@@ -125,37 +127,41 @@ function pickSpawn(actor, first) {
     }
     if (occupied) continue;
     // eigen kant van de map heeft voorkeur, en niet vlak bij waar je net doodging
-    const own = W.prog(p), sideB = first ? 0 : (side === 0 ? 1 - own : own) * 8;
+    const own = W.prog(p), sideB = first || ffa ? 0 : (side === 0 ? 1 - own : own) * 8;
     const dd = actor.deathAt && !first ? Math.hypot(actor.deathAt.x - s.x, actor.deathAt.z - s.z) : 99;
-    const sc = Math.min(dmin, 40) + Math.min(ally, 3) * 1.5 + rand(0, 4) + (W.spawns[side].includes(s) ? 3 : 0) + sideB - (dd < 12 ? 12 - dd : 0);
+    const sc = Math.min(dmin, 40) + Math.min(ally, 3) * 1.5 + rand(0, 4) + (!ffa && W.spawns[side].includes(s) ? 3 : 0) + sideB - (dd < 12 ? 12 - dd : 0);
     if (sc > bs) { bs = sc; best = s; }
   }
-  best = best || pick(W.spawns[side]); if (first) best.used = true;
+  best = best || pick(list); if (first) best.used = true;
   // naar het midden kijken
   const yaw = best.yaw;
   return { x: best.x + rand(-0.3, 0.3), y: best.y, z: best.z + rand(-0.3, 0.3), yaw };
 }
-function startMatch() {
+function startMatch(o = {}) {
   audioInit(); setVolume();
-  const S = G.settings, mk = MODES[S.mode] ? S.mode : 'tdm';
-  loadMap(S.map);
-  clearEvents(); clearFx(); clearAbilities(); clearMarks(); resetProps(); $('feed').innerHTML = '';
+  G.time = 0; // eerst de klok terugzetten: spawn- en schiettijden zijn op G.time gebaseerd
+  const S = G.settings, mk = o.mode === 'range' ? 'range' : MODES[S.mode] && !MODES[S.mode].hidden ? S.mode : 'tdm';
+  loadMap(o.map || (MAPS[S.map] && !MAPS[S.map].hidden ? S.map : 'nexus'));
+  clearRange(); clearEvents(); clearFx(); clearAbilities(); clearMarks(); resetProps(); $('feed').innerHTML = '';
+  document.body.classList.toggle('range', mk === 'range');
   G.rep = { shots: 0, hits: 0, heads: 0, dmg: 0, wk: {}, kills: [], deaths: [], best: 0, bangs: 0, revenge: 0 }; G.vs = new Map(); G.nemesis = null; setupEvents();
-  G.actors = [player, ...G.bots];
-  const def = MODES[mk];
+  const def = mk === 'range' ? range : MODES[mk];
+  G.actors = def.noBots ? [player] : [player, ...G.bots];
+  if (def.noBots) for (const b of G.bots) { b.alive = false; b.S.root.visible = false; }
   G.match = { mode: mk, def, score: [0, 0], limit: 40, time: 8 * 60, over: false };
   makeKit(player, S.char, S.tac, S.leth);
+  for (const a of [player, ...G.bots]) { if (a.baseTeam === undefined) a.baseTeam = a.team; a.team = a.baseTeam; if (a.S) setSoldierTeam(a.S, a.team); }
   for (const a of G.actors) { a.kills = a.deaths = a.score = 0; a.alive = false; a.respawnAt = 0; a.objRoll = undefined; a.objOff = null; }
   def.setup(G.match);
   spawnAll(true);
-  G.time = 0; G.state = 'play'; showPanel(null); document.body.classList.add('playing');
+  G.state = 'play'; showPanel(null); document.body.classList.add('playing');
   sfx('spawn'); lock(canvas); banner(def.name.toUpperCase(), `${W.name} · ${def.sub(G.match)}`);
 }
 // iedereen (opnieuw) neerzetten: begin van de wedstrijd of een nieuwe S&D-ronde
 function spawnAll(first) {
-  for (const t of [0, 1]) for (const s of W.spawns[t]) s.used = false;
+  for (const t of [0, 1, 'mid']) for (const s of W.spawns[t]) s.used = false;
   const def = G.match.def;
-  for (const b of G.bots) { b.setWeapon(def.weapon ? def.weapon(b) : pick(b.st.w)); b.spawn(pickSpawn(b, true)); resetKit(b, first); if (first) { b.kit.streaks.length = 0; b.streakSet = ['scan', pick(['mortar', 'napalm', 'rcxd', 'missile']), pick(['turret', 'drone', 'heli', 'gunship'])]; } b.think = rand(0.2, 1.2); b.mem.clear(); b.target = null; b.respawnAt = 0; }
+  if (!def.noBots) for (const b of G.bots) { b.setWeapon(def.weapon ? def.weapon(b) : pick(b.st.w)); b.spawn(pickSpawn(b, true)); resetKit(b, first); if (first) { b.kit.streaks.length = 0; b.streakSet = ['scan', pick(['mortar', 'napalm', 'rcxd', 'missile']), pick(['turret', 'drone', 'heli', 'gunship'])]; } b.think = rand(0.2, 1.2); b.mem.clear(); b.target = null; b.respawnAt = 0; }
   playerLoadout(); player.revive(); player.spawn(pickSpawn(player, true)); resetKit(player, first); player.respawnAt = 0; player.noReload = false;
   $('death').classList.remove('show');
 }
@@ -165,6 +171,7 @@ function playerLoadout() { const def = G.match.def, S = G.settings; player.perks
 function resetRound() { clearFx(); clearAbilities(); resetProps(); for (const a of G.actors) { a.objRoll = Math.random(); a.objOff = null; } spawnAll(false); sfx('spawn'); }
 G.onKill = (killer, victim, wkey, head) => {
   if (G.state === 'end') return;
+  if (victim.isDummy) { victim.die(killer, wkey, head); return; }
   if (killer && killer.neutral) killer = null;
   const fromStreak = !!(killer && killer.isDrone) || STREAKS.some(s => s.key === wkey);
   if (killer && killer.isDrone) { wkey = killer.wkey || 'drone'; killer = killer.owner; }
@@ -184,7 +191,7 @@ G.onKill = (killer, victim, wkey, head) => {
   if (killer && killer.isPlayer && victim !== killer && killer.perks && killer.perks.includes('aaseter')) dropAmmo(victim.pos);
   trackKill(killer, victim, wkey);
   if (killer === player && victim !== player) { sfx('kill'); popup(wkey === 'takedown' ? '+150 TAKEDOWN' : wkey === 'melee' ? '+125 MESKILL' : head ? '+125 HOOFDSCHOT' : '+100 UITGESCHAKELD'); if (player.streak >= 3) banner(`${player.streak} OP RIJ`, ''); }
-  if (victim === player) { $('death').classList.add('show'); $('dkiller').textContent = killer && killer !== player ? killer.name : 'jezelf'; $('dkiller').style.color = killer && killer !== player ? TEAMS[killer.team].css : '#fff'; $('dgun').textContent = wkey ? itemName(wkey) : ''; }
+  if (victim === player) { const env = !killer && ['drown', 'crane', 'train'].includes(wkey); $('death').classList.add('show'); $('dkiller').textContent = killer && killer !== player ? killer.name : env ? itemName(wkey) : 'jezelf'; $('dkiller').style.color = killer && killer !== player ? TEAMS[killer.team].css : '#fff'; $('dgun').textContent = wkey && !env ? itemName(wkey) : ''; }
   if (victim === player && def.noRespawn) $('respawn').textContent = 'Je kijkt mee tot de volgende ronde';
   def.check(G.match);
 };
@@ -195,7 +202,7 @@ function updateMatch(dt) {
   if (def.noRespawn) return;
   for (const a of G.actors) if (!a.alive && G.time >= a.respawnAt) {
     if (a === player) { player.revive(); $('death').classList.remove('show'); playerLoadout();
-      const S = G.settings, k = player.kit; if (k.char !== S.char || k.tac.key !== S.tac || k.leth.key !== S.leth) { const keep = { ult: k.ult, streaks: k.streaks }; makeKit(player, S.char, S.tac, S.leth); player.kit.ult = keep.ult; player.kit.streaks = keep.streaks; } }
+      const S = G.settings, k = player.kit; if (k.char !== S.char || k.tac.key !== S.tac || k.leth.key !== S.leth) { const keep = { ab: k.ab, char: k.char, streaks: k.streaks }; makeKit(player, S.char, S.tac, S.leth); keepAb(player.kit, keep); player.kit.streaks = keep.streaks; } }
     else if (def.weapon && a.setWeapon) a.setWeapon(def.weapon(a));
     a.spawn(pickSpawn(a, false)); if (a.kit) resetKit(a);
   }
@@ -217,12 +224,16 @@ function endMatch(winTeam, why) {
   setTimeout(() => showPanel('end'), 900);
 }
 function boardHTML() {
-  let h = '';
+  let h = ''; const def = G.match.def, ex = def && def.boardExtra;
+  const row = a => `<tr class="${a === player ? 'me' : ''}${a.alive || !def.noRespawn ? '' : ' dead'}"><td>${a.name} <small style="color:${CHARS[a.char] ? CHARS[a.char].color : '#aaa'}">${CHARS[a.char] ? CHARS[a.char].name : ''}${a.st ? ' · ' + a.st.name : ''}</small></td>${ex ? `<td>${ex(a)}</td>` : ''}<td>${a.kills}</td><td>${a.deaths}</td><td>${a.score}</td></tr>`;
+  if (def && def.ffa) { // ieder voor zich: één lijst
+    const list = G.actors.filter(a => !a.isDrone && !a.isDummy).sort(def.rank || ((a, b) => b.score - a.score));
+    return `<table class="board t0"><tr><th style="color:#ffd166">IEDER VOOR ZICH</th>${ex ? `<th>${def.extraName || 'Wapen'}</th>` : ''}<th>K</th><th>D</th><th>Punten</th></tr>${list.map(row).join('')}</table>`;
+  }
   for (const t of [0, 1]) {
-    const list = G.actors.filter(a => a.team === t && !a.isDrone).sort((a, b) => b.score - a.score);
-    const ex = G.match.def && G.match.def.boardExtra;
-    h += `<table class="board t${t}"><tr><th style="color:${TEAMS[t].css}">${TEAMS[t].name} · ${G.match.score[t]}</th>${ex ? '<th>Wapen</th>' : ''}<th>K</th><th>D</th><th>Punten</th></tr>`;
-    for (const a of list) h += `<tr class="${a === player ? 'me' : ''}${a.alive || !G.match.def.noRespawn ? '' : ' dead'}"><td>${a.name} <small style="color:${CHARS[a.char] ? CHARS[a.char].color : '#aaa'}">${CHARS[a.char] ? CHARS[a.char].name : ''}${a.st ? ' · ' + a.st.name : ''}</small></td>${ex ? `<td>${ex(a)}</td>` : ''}<td>${a.kills}</td><td>${a.deaths}</td><td>${a.score}</td></tr>`;
+    const list = G.actors.filter(a => a.team === t && !a.isDrone && !a.isDummy).sort((a, b) => b.score - a.score);
+    h += `<table class="board t${t}"><tr><th style="color:${TEAMS[t].css}">${TEAMS[t].name} · ${G.match.score[t]}</th>${ex ? `<th>${def.extraName || 'Wapen'}</th>` : ''}<th>K</th><th>D</th><th>Punten</th></tr>`;
+    for (const a of list) h += row(a);
     h += '</table>';
   }
   return h;
@@ -308,7 +319,7 @@ function drawMinimap() {
   ctx.drawImage(miniBase.c, 0, 0);
   for (const a of G.actors) {
     if (!a.alive || a === player) continue;
-    const enemy = a.team !== player.team; if (enemy && !(G.time - (a.lastShot || -9) < (player.perk('spotter') ? 4 : 1.6) && !a.quiet) && !(G.scan && G.scan[player.team] > G.time && !(a.perks && a.perks.includes('spook'))) && !(a.pingUntil > G.time) && !ultActive(player) ) continue;
+    const enemy = a.team !== player.team; if (enemy && !(G.time - (a.lastShot || -9) < (player.perk('spotter') ? 4 : 1.6) && !a.quiet) && !(G.scan && G.scan[player.team] > G.time && !(a.perks && a.perks.includes('spook'))) && !(a.pingUntil > G.time)) continue;
     ctx.fillStyle = enemy ? '#ff5a3a' : TEAMS[a.team].css; ctx.beginPath(); ctx.arc((a.pos.x - b.x0) * S, (a.pos.z - b.z0) * S, 5 / zoom * 2, 0, Math.PI * 2); ctx.fill();
   }
   // doelen van de spelmodus
@@ -338,7 +349,7 @@ function updateHUD() {
   setT($('wname'), Wp.name); setT($('amag'), S.mag); setT($('ares'), S.reserve);
   $('amag').classList.toggle('low', S.mag <= Wp.mag * 0.25);
   setS($('hpb'), 'width', P.hp + '%'); setS($('shb'), 'width', Math.round(P.shield / SHIELD * 100) + '%');
-  setS($('vig'), 'opacity', P.alive ? clamp((70 - P.hp) / 60, 0, 0.85) : 0);
+  setS($('vig'), 'opacity', P.alive ? clamp((80 - P.hp) / 50, 0, 1) : 0); $('vig').classList.toggle('crit', P.alive && P.hp < 40);
   const hint = P.alive && P.travHint ? P.travHint : P.alive && P.reloadT < 0 && S.mag <= Wp.mag * 0.25 ? (S.reserve > 0 ? 'HERLADEN' : 'GEEN MUNITIE') : '';
   setT($('hint'), hint);
   // dynamisch richtkruis: opening volgt de spreiding
@@ -350,9 +361,11 @@ function updateHUD() {
   for (const a of G.bots) {
     let el = tagEls.get(a); if (!el) { el = document.createElement('div'); el.className = 'tag'; $('tags').appendChild(el); tagEls.set(a, el); }
     const nem = a === G.nemesis && a.alive && player.alive && a.pos.distanceTo(player.pos) < 45 && W.los(cam.position, pv.set(a.pos.x, a.pos.y + 1.6, a.pos.z));
-    const show = a.alive && (a.team === player.team || nem);
+    const et = a.alive && a.team !== player.team && M.def.enemyTag ? M.def.enemyTag(a) : '';
+    const etShow = et && player.alive && a.pos.distanceTo(player.pos) < 55 && (a._tagT > G.time - 0.25 ? a._tagV : (a._tagT = G.time, a._tagV = W.los(cam.position, pv.set(a.pos.x, a.pos.y + 1.6, a.pos.z))));
+    const show = a.alive && (a.team === player.team || nem || etShow);
     if (show) { pv.set(a.pos.x, a.pos.y + 2.05, a.pos.z).project(cam); if (pv.z > 1) { setS(el, 'display', 'none'); continue; }
-      setS(el, 'display', 'block'); setT(el, nem ? '👑 ' + a.name : a.name); setS(el, 'color', nem ? '#ffd24a' : TEAMS[a.team].css); setS(el, 'transform', `translate(${(pv.x + 1) / 2 * innerWidth}px,${(1 - pv.y) / 2 * innerHeight}px) translate(-50%,-100%)`); }
+      setS(el, 'display', 'block'); setT(el, a.team !== player.team && !nem ? et : (nem ? '👑 ' + a.name : a.name) + (M.def.tag ? M.def.tag(a) : '')); setS(el, 'color', nem ? '#ffd24a' : TEAMS[a.team].css); setS(el, 'transform', `translate(${(pv.x + 1) / 2 * innerWidth}px,${(1 - pv.y) / 2 * innerHeight}px) translate(-50%,-100%)`); }
     else setS(el, 'display', 'none');
   }
   if (++miniT % 3 === 0) drawMinimap();
@@ -366,8 +379,7 @@ addEventListener('keyup', e => { if (e.code === 'Tab') I.board = false; });
 
 // ---------------- abilities: HUD, gloed en effecten ----------------
 function updateGlow() {
-  const xray = ultActive(player) && player.kit.char === 'havik';
-  for (const b of G.bots) b.S.setGlow(b.alive && b.team !== player.team && player.alive && (xray || b.pingUntil > G.time));
+  for (const b of G.bots) b.S.setGlow(b.alive && b.team !== player.team && player.alive && b.pingUntil > G.time);
 }
 function updateAbilityHUD() {
   const P = player, k = P.kit; if (!k) return;
@@ -378,12 +390,12 @@ function updateAbilityHUD() {
     el.classList.toggle('c4', s.key === 'c4' && k.c4.length > 0);
   };
   slot('eqTac', k.tac, TACS); slot('eqLeth', k.leth, LETHS);
-  { const M = G.settings.padMap; setT($('kTac'), 'Q · ' + PAD_NAMES[M.tac]); setT($('kLeth'), 'G · ' + PAD_NAMES[M.leth]); setT($('ultKey'), 'ULTIMATE · Z · ' + PAD_NAMES[M.ult]); }
-  if (isTouch) { setT($('tTac').firstChild, TACS[k.tac.key].icon); setT($('tLeth').firstChild, k.c4.length ? '💥' : LETHS[k.leth.key].icon); $('tUlt').classList.toggle('act', k.ult >= 1); setS($('tStreak'), 'opacity', k.streaks.length ? 1 : 0.35); }
-  const ch = CHARS[k.char], u = $('ult'), act = ultActive(P);
-  setV(u, '--p', Math.round((act ? (k.ultUntil - G.time) / 10 : k.ult) * 360) + 'deg'); setV(u, '--c', ch.color);
-  u.classList.toggle('ready', k.ult >= 1 && !act); u.classList.toggle('act', act);
-  setT($('ultIc'), ch.icon); setT($('ultPct'), act ? Math.ceil(k.ultUntil - G.time) + 's' : k.ult >= 1 ? 'KLAAR' : Math.floor(k.ult * 100) + '%');
+  { const M = G.settings.padMap; setT($('kTac'), 'Q · ' + PAD_NAMES[M.tac]); setT($('kLeth'), 'G · ' + PAD_NAMES[M.leth]); setT($('ultKey'), CHARS[k.char].ab.toUpperCase() + ' · Z · ' + PAD_NAMES[M.ult]); }
+  if (isTouch) { setT($('tTac').firstChild, TACS[k.tac.key].icon); setT($('tLeth').firstChild, k.c4.length ? '💥' : LETHS[k.leth.key].icon); $('tUlt').classList.toggle('act', k.ab.n >= 1); setT($('tUlt').firstChild, CHARS[k.char].abIcon); setS($('tStreak'), 'opacity', k.streaks.length ? 1 : 0.35); }
+  const ch = CHARS[k.char], u = $('ult'), ab = k.ab, act = P.abFx > G.time;
+  setV(u, '--p', Math.round((ab.n >= 1 ? 1 : ab.prog) * 360) + 'deg'); setV(u, '--c', ch.color);
+  u.classList.toggle('ready', ab.n >= 1); u.classList.toggle('act', act);
+  setT($('ultIc'), ch.abIcon); setT($('ultPct'), ab.n >= 1 ? (ab.max > 1 ? ab.n + '×' : 'KLAAR') : Math.ceil((1 - ab.prog) * ch.cd) + 's');
   // killstreaks
   let h = `<div class="ksn">${k.streak} OP RIJ</div>`;
   for (const st of STREAKS.filter(s => (player.streakSet || chosenStreaks()).includes(s.key))) { const ready = k.streaks.includes(st.key); h += `<div class="ks ${ready ? 'ready' : ''} ${k.earned.has(st.key) && !ready ? 'used' : ''}"><b>${st.icon}</b><span>${st.name}</span><i>${streakCost(player, st)}</i></div>`; }
@@ -392,13 +404,15 @@ function updateAbilityHUD() {
   const t = G.time;
   setS($('flashOv'), 'opacity', P.flashUntil > t ? Math.min(1, (P.flashUntil - t) / 1.2) * (0.55 + 0.45 * (P.flashAmt || 1)) : 0);
   setS($('stunOv'), 'opacity', P.stunUntil > t ? Math.min(1, (P.stunUntil - t) / 1) * 0.8 : 0);
-  const ov = $('ultOv'); setS(ov, 'opacity', act ? 0.9 : 0); if (act && ov.className !== 'u-' + k.char) ov.className = 'u-' + k.char;
-  const smoke = G.smokes.some(sm => sm.r > 1 && sm.p.distanceTo(cam.position) < sm.r * 0.9); setS($('smokeOv'), 'opacity', smoke ? 0.75 : 0);
+  const ov = $('ultOv'), fxA = act ? Math.min(1, (P.abFx - G.time) / 0.25) : 0; setS(ov, 'opacity', (fxA * 0.85).toFixed(2)); if (act && ov.className !== 'ov u-' + k.char) ov.className = 'ov u-' + k.char;
+  let smk = 0; for (const sm of G.smokes) if (sm.r > 1) { const d = sm.p.distanceTo(cam.position) / sm.r; if (d < 1) smk = Math.max(smk, Math.min(1, (1 - d) * 2.5)); } setS($('smokeOv'), 'opacity', (smk * 0.92).toFixed(2));
   const scanA = G.scan && G.scan[P.team] > t, scanE = G.scan && G.scan[1 - P.team] > t;
   { const st = (scanA ? '<span class="ok">◬ SCANNER ACTIEF</span>' : '') + (scanE ? '<span class="bad">◬ VIJANDELIJKE SCANNER</span>' : '') + (P.stimUntil > t ? '<span class="ok">✚ STIM</span>' : ''); if (st !== updateAbilityHUD.st) { updateAbilityHUD.st = st; $('status').innerHTML = st; } }
 }
-G.onUltReady = () => popup(`${CHARS[player.kit.char].ult.toUpperCase()} KLAAR`);
-G.onUlt = c => banner(CHARS[c].ult.toUpperCase(), CHARS[c].ultDesc);
+G.onScanned = a => { popup(`GESCAND DOOR ${a.name.toUpperCase()}`); sfx('beep'); };
+G.onPulse = n => popup(n ? `SONAR: ${n} VIJAND${n > 1 ? 'EN' : ''}` : 'SONAR: NIEMAND IN DE BUURT');
+G.onResupply = () => popup('BEVOORRAAD');
+function keepAb(kit, keep) { if (keep.char === kit.char) kit.ab = keep.ab; else { kit.ab.n = 0; kit.ab.prog = 0.5; } }
 G.onEvent = (t, sub) => { banner(t, sub); sfx('streak'); };
 G.onWallbang = () => { if (G.rep) G.rep.bangs++; };
 G.onStreakEarned = s => banner(s.name.toUpperCase() + ' BESCHIKBAAR', I.mode === 'pad' ? `Druk op ${PAD_NAMES[G.settings.padMap.streak]} om te gebruiken` : isTouch ? 'Tik op de killstreak-knop' : 'Druk op X om te gebruiken');
@@ -414,102 +428,249 @@ function showPanel(id) {
   for (const p of document.querySelectorAll('.panel')) p.classList.toggle('show', p.id === id);
   panel = id; focusI = 0; document.body.classList.toggle('inmenu', !!id);
   if (id === 'loadout') renderLoadout(); if (id === 'settings') renderSettings(); if (id === 'chars') renderChars(); if (id === 'padmap') renderPadMap(); if (id === 'gunsmith') renderGunsmith(); if (id === 'setup') renderSetup();
+  if (id === 'menu') { const M = G.settings.padMap, n = k => PAD_NAMES[M[k]]; $('padHelp').textContent = `${n('fire')} vuur · ${n('ads')} richten · ${n('sprint')} sprint · ${n('jump')} springen · ${n('crouch')} bukken/sliden (vasthouden = liggen) · ${n('melee')} mes · ${n('reload')} herladen · ${n('swap')} wisselen · ${n('tac')} tactisch · ${n('leth')} dodelijk · ${n('ult')} vaardigheid · ${n('streak')} killstreak · knoppen aan te passen bij Instellingen`; }
   if (id === 'menu') { $('playSub').textContent = `${(MODES[G.settings.mode] || MODES.tdm).name} · ${(MAPS[G.settings.map] || MAPS.nexus).name}`; $('xpv').textContent = `Level ${myLevel()} · ${G.settings.xp || 0} XP`; const c = CHARS[G.settings.char]; $('charSub').textContent = `${c.name} · ${c.role} · ${TACS[G.settings.tac].name} + ${LETHS[G.settings.leth].name}`; }
   setFocus();
 }
-function focusables() { return panel ? [...$(panel).querySelectorAll('.btn')] : []; }
-function setFocus() { const f = focusables(); f.forEach((e, i) => e.classList.toggle('focus', i === focusI && I.mode === 'pad')); if (f[focusI] && I.mode === 'pad') f[focusI].scrollIntoView({ block: 'nearest' }); }
+function focusables() { return panel ? [...$(panel).querySelectorAll('.btn')].filter(e => e.getClientRects().length) : []; }
+function setFocus() { const f = focusables(); if (focusI >= f.length) focusI = Math.max(0, f.length - 1); f.forEach((e, i) => e.classList.toggle('focus', i === focusI && I.mode === 'pad')); if (f[focusI] && I.mode === 'pad') { f[focusI].scrollIntoView({ block: 'nearest' }); onFocus(f[focusI]); } }
+function focusEl(el) { const f = focusables(), i = f.indexOf(el); if (i >= 0) focusI = i; setFocus(); }
+// wat er gebeurt als een knop focus krijgt (controller) of als je eroverheen beweegt (muis)
+function onFocus(el, mouse) {
+  if (panel === 'loadout') loadInfo(el);
+  else if (panel === 'gunsmith') gsFocus(el, mouse);
+}
+document.addEventListener('mouseover', e => { const b = e.target.closest && e.target.closest('.btn'); if (b && panel && I.mode !== 'pad' && $(panel).contains(b)) onFocus(b, true); });
+// ruimtelijke navigatie: spring naar de dichtstbijzijnde knop in de richting die je indrukt
+function navMove(dir) {
+  const f = focusables(), cur = f[focusI]; if (!cur) { focusI = 0; return; }
+  const a = cur.getBoundingClientRect(), ax = a.left + a.width / 2, ay = a.top + a.height / 2;
+  let best = -1, bs = 1e9;
+  f.forEach((e, i) => {
+    if (e === cur) return; const b = e.getBoundingClientRect(), bx = b.left + b.width / 2, by = b.top + b.height / 2;
+    let main, side;
+    if (dir === 'down' || dir === 'up') {
+      if (dir === 'down' ? by <= ay + 3 : by >= ay - 3) return;
+      main = Math.max(0, dir === 'down' ? b.top - a.bottom : a.top - b.bottom); const gap = Math.max(0, b.left - a.right, a.left - b.right); side = gap * 3 + Math.abs(bx - ax) * (gap > 0 ? 0.25 : 0.02);
+    } else {
+      if (dir === 'right' ? bx <= ax + 3 : bx >= ax - 3) return;
+      main = Math.max(0, dir === 'right' ? b.left - a.right : a.left - b.right); const gap = Math.max(0, b.top - a.bottom, a.top - b.bottom); side = gap * 3 + Math.abs(by - ay) * (gap > 0 ? 0.25 : 0.02);
+    }
+    const sc = main + side; if (sc < bs) { bs = sc; best = i; }
+  });
+  if (best >= 0) { focusI = best; sfx('ui'); }
+}
 function menuNav(dir, amt) {
   if (!panel) return; const f = focusables(); if (!f.length) return;
   if (dir === 'scroll') { const sc = $(panel).querySelector('.scroll'); if (sc) sc.scrollTop += amt; return; }
   I.mode = 'pad';
-  if (dir === 'up' || dir === 'down') { focusI = (focusI + (dir === 'down' ? 1 : -1) + f.length) % f.length; sfx('ui'); }
-  else if (dir === 'left' || dir === 'right') { const el = f[focusI]; if (el.dataset.k) { adjust(el.dataset.k, dir === 'right' ? 1 : -1); renderSettings(); } else { focusI = (focusI + (dir === 'right' ? 1 : -1) + f.length) % f.length; sfx('ui'); } }
-  else if (dir === 'ok') { audioInit(); f[focusI].click(); }
-  else if (dir === 'back') { const b = $(panel).querySelector('[data-back]'); if (b) b.click(); }
+  const el = f[focusI];
+  if (dir === 'tabL' || dir === 'tabR') { if (panel === 'loadout') { loadTab = (loadTab + (dir === 'tabR' ? 1 : -1) + LTABS.length) % LTABS.length; sfx('swap'); renderLoadout(true); } else if (panel === 'gunsmith') gsCycleSlot(dir === 'tabR' ? 1 : -1); return; }
+  if (dir === 'alt') { if (panel === 'gunsmith') gsRemove(el); return; }
+  if ((dir === 'left' || dir === 'right') && el && el.dataset.k) { adjust(el.dataset.k, dir === 'right' ? 1 : -1); renderSettings(); }
+  else if (panel === 'gunsmith' && dir === 'left' && el && el.dataset.opt !== undefined) { const sb = $('gsSlotList').querySelector('.slot.on'); if (sb) { sfx('ui'); return focusEl(sb); } }
+  else if (panel === 'gunsmith' && dir === 'right' && el && el.dataset.gslot) { const o = $('gsOpts').querySelector('.sel') || $('gsOpts').querySelector('.btn'); if (o) { sfx('ui'); return focusEl(o); } }
+  else if (dir === 'up' || dir === 'down' || dir === 'left' || dir === 'right') navMove(dir);
+  else if (dir === 'ok') { audioInit(); el.click(); }
+  else if (dir === 'back') { if (panel === 'gunsmith' && el && el.dataset.opt !== undefined) { const sb = $('gsSlotList').querySelector('.slot.on'); if (sb) { sfx('ui'); focusEl(sb); return; } } const b = $(panel).querySelector('[data-back]'); if (b) b.click(); }
   setFocus();
 }
 function pause() { if (G.state !== 'play') return; G.state = 'paused'; unlock(); showPanel('pause'); }
-function resume() { G.state = 'play'; showPanel(null); lock(canvas); }
-let backTo = 'menu';
+function resume() {
+  fromRack = false; G.state = 'play'; showPanel(null); lock(canvas);
+  // oefenterrein: nieuwe uitrusting meteen gebruiken
+  if (G.match && G.match.def.applyOnResume && player.alive) { const S = G.settings, k = player.kit; playerLoadout(); if (k.char !== S.char || k.tac.key !== S.tac || k.leth.key !== S.leth) { const keep = { ab: k.ab, char: k.char, streaks: k.streaks }; makeKit(player, S.char, S.tac, S.leth); keepAb(player.kit, keep); player.kit.streaks = keep.streaks; } sfx('swap'); }
+}
+let backTo = 'menu', fromRack = false;
 const actions = {
   play: () => startMatch(),
   setup: () => { backTo = panel; showPanel('setup'); const f = focusables(); focusI = Math.max(0, f.findIndex(e => e.dataset.a === 'play')); setFocus(); },
   loadout: () => { if (panel !== 'gunsmith') backTo = panel; showPanel('loadout'); },
   gsP: () => { gsKey = G.settings.primary; showPanel('gunsmith'); },
-  gsS: () => { gsKey = G.settings.secondary; showPanel('gunsmith'); },
+  gsS: () => { if (WEAPONS[G.settings.secondary].noAtt) return; gsKey = G.settings.secondary; showPanel('gunsmith'); },
   chars: () => { backTo = panel; showPanel('chars'); },
   settings: () => { if (panel !== 'padmap') backTo = panel; I.capture = null; showPanel('settings'); },
   padmap: () => showPanel('padmap'),
-  back: () => showPanel(backTo === 'pause' && G.state === 'paused' ? 'pause' : 'menu'),
+  back: () => { if (fromRack && G.state === 'paused') { fromRack = false; return resume(); } showPanel(backTo === 'pause' && G.state === 'paused' ? 'pause' : 'menu'); },
   resume: () => resume(),
-  quit: () => { clearEvents(); clearMarks(); clearAbilities(); player.noReload = false; $('obj').innerHTML = ''; G.state = 'menu'; for (const b of G.bots) { b.alive = false; b.S.root.visible = false; } player.alive = false; $('death').classList.remove('show'); document.body.classList.remove('playing'); showPanel('menu'); },
+  range: () => startMatch({ mode: 'range', map: 'range' }),
+  quit: () => { clearRange(); document.body.classList.remove('range'); clearEvents(); clearMarks(); clearAbilities(); player.noReload = false; $('obj').innerHTML = ''; G.state = 'menu'; for (const b of G.bots) { b.alive = false; b.S.root.visible = false; } player.alive = false; $('death').classList.remove('show'); document.body.classList.remove('playing'); showPanel('menu'); },
   again: () => startMatch(),
   menu: () => actions.quit(),
   fullscreen: () => { const d = document.documentElement; try { (d.requestFullscreen || d.webkitRequestFullscreen).call(d); } catch (e) {} },
 };
 document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b) { audioInit(); sfx('ui'); actions[b.dataset.a](); } });
 
-const MODE_ICON = { tdm: '⚔', gg: '🔫', hardpoint: '◎', snd: '💣' }, MAP_ICON = { nexus: '☢', haven: '⚓', kantoor: '🏢', sneeuw: '❄' };
+const MODE_ICON = { tdm: '⚔', gg: '🔫', hardpoint: '◎', snd: '💣', wapenkoers: '🎯', penningjacht: '🪙' }, MAP_ICON = { nexus: '☢', haven: '⚓', kantoor: '🏢', sneeuw: '❄', medina: '🕌', station: '🚉' };
 function renderSetup() {
   const S = G.settings;
-  $('modeList').innerHTML = Object.entries(MODES).map(([k, m]) => `<div class="btn card ${S.mode === k ? 'sel' : ''}" data-mode="${k}"><div class="cico">${MODE_ICON[k] || ''}</div><b>${m.name}</b><small>${m.desc}</small></div>`).join('');
-  $('mapList').innerHTML = Object.entries(MAPS).map(([k, m]) => `<div class="btn card ${S.map === k ? 'sel' : ''}" data-map="${k}"><div class="cico">${MAP_ICON[k] || ''}</div><b>${m.name}</b><small>${m.desc}</small></div>`).join('');
+  $('modeList').innerHTML = Object.entries(MODES).filter(([, m]) => !m.hidden).map(([k, m]) => `<div class="btn card ${S.mode === k ? 'sel' : ''}" data-mode="${k}"><div class="cico">${MODE_ICON[k] || ''}</div><b>${m.name}</b><small>${m.desc}</small></div>`).join('');
+  $('mapList').innerHTML = Object.entries(MAPS).filter(([, m]) => !m.hidden).map(([k, m]) => `<div class="btn card ${S.map === k ? 'sel' : ''}" data-map="${k}"><div class="cico">${MAP_ICON[k] || ''}</div><b>${m.name}</b><small>${m.desc}</small></div>`).join('');
   for (const c of $('setup').querySelectorAll('[data-mode]')) c.onclick = () => { S.mode = c.dataset.mode; save(); sfx('swap'); const f = focusI; renderSetup(); focusI = f; setFocus(); };
   for (const c of $('setup').querySelectorAll('[data-map]')) c.onclick = () => { S.map = c.dataset.map; save(); sfx('swap'); const f = focusI; renderSetup(); focusI = f; setFocus(); };
 }
+// portret van elk personage: één keer renderen naar een plaatje
+const portraits = {};
+function charPortrait(key) {
+  if (portraits[key] !== undefined) return portraits[key];
+  try {
+    const w = 220, h = 300, S = makeSoldier(player.team || 0, { havik: 'sks', ram: 'mp5', lynx: 'vector', beton: 'rpk', atlas: 'm4' }[key] || 'm4', key);
+    const sc = new THREE.Scene(); sc.add(new THREE.HemisphereLight('#eef3ff', '#5a5046', 2.4)); const dl = new THREE.DirectionalLight('#fff4e4', 3.4); dl.position.set(1.6, 3, 3); sc.add(dl); const fl = new THREE.DirectionalLight('#dfe8ff', 1.4); fl.position.set(-1.5, 1, 3); sc.add(fl);
+    const rim = new THREE.DirectionalLight(CHARS[key].color, 1.6); rim.position.set(-2, 1.5, -2); sc.add(rim);
+    sc.add(S.root); S.root.rotation.y = 0.75;
+    for (const [c, wt] of [['Idle_Loop', 1], ['Pistol_Aim_Neutral', 1]]) { const a = S.mixer.clipAction(CLIPS[c]); a.play(); a.setEffectiveWeight(wt); }
+    S.mixer.update(0.6); S.root.updateMatrixWorld(true);
+    const cam = new THREE.PerspectiveCamera(24, w / h, 0.1, 30); cam.position.set(0.1, 1.3, 3.9); cam.lookAt(0, 1.08, 0);
+    const rt = new THREE.WebGLRenderTarget(w, h, { samples: 4 }); rt.texture.colorSpace = THREE.SRGBColorSpace;
+    const prevC = renderer.getClearColor(new THREE.Color()), prevA = renderer.getClearAlpha();
+    renderer.setRenderTarget(rt); renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.render(sc, cam);
+    const buf = new Uint8Array(w * h * 4); renderer.readRenderTargetPixels(rt, 0, 0, w, h, buf); renderer.setRenderTarget(null); renderer.setClearColor(prevC, prevA); rt.dispose();
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = h; const g = cv.getContext('2d'), img = g.createImageData(w, h);
+    for (let y = 0; y < h; y++) img.data.set(buf.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4);
+    g.putImageData(img, 0, 0); portraits[key] = cv.toDataURL('image/png');
+  } catch (e) { console.warn('portret', e); portraits[key] = ''; }
+  return portraits[key];
+}
 function renderChars() {
-  $('charList').innerHTML = Object.entries(CHARS).map(([k, c]) => `<div class="btn card char ${G.settings.char === k ? 'sel' : ''}" data-c="${k}" style="--cc:${c.color}"><div class="cico">${c.icon}</div><b>${c.name}</b><small>${c.role}</small>
-    <div class="ab"><em>PASSIEF</em>${c.passive}</div><div class="ab"><em>ULTIMATE · ${c.ult}</em>${c.ultDesc}</div></div>`).join('');
+  $('charList').innerHTML = Object.entries(CHARS).map(([k, c]) => `<div class="btn card char ${G.settings.char === k ? 'sel' : ''}" data-c="${k}" style="--cc:${c.color}">${charPortrait(k) ? `<img class="portrait" src="${charPortrait(k)}" alt="">` : ''}<div class="cico">${c.icon}</div><b>${c.name}</b><small>${c.role}</small>
+    <div class="ab"><em>VAARDIGHEID · ${c.abIcon} ${c.ab.toUpperCase()}</em>${c.abDesc} <span class="cd">Oplaadtijd ${c.cd} s${c.charges ? ', ' + c.charges + ' ladingen' : ''}.</span></div><div class="ab"><em>PASSIEF</em>${c.passive}</div></div>`).join('');
   for (const c of $('chars').querySelectorAll('.char')) c.onclick = () => { G.settings.char = c.dataset.c; save(); sfx('swap'); const f = focusI; renderChars(); focusI = f; setFocus(); };
 }
 const wstat = W => [['Schade', W.dmg * (W.pellets || 1) / 70, Math.round(W.dmg) + (W.pellets ? '×' + W.pellets : '')], ['Vuursnelheid', (1 / W.rate) / 20, Math.round(60 / W.rate)], ['Bereik', W.range[1] / 120, Math.round(W.range[1]) + 'm'],
-  ['Wendbaarheid', (W.move - 0.82) / 0.26, Math.round(W.move * 100)], ['Richtsnelheid', (0.56 - W.adsTime) / 0.44, Math.round(W.adsTime * 1000) + 'ms'], ['Controle', 1 - W.rec[0] / 4.6, ''], ['Magazijn', W.mag / 75, W.mag]];
+  ['Wendbaarheid', (W.move - 0.82) / 0.26, Math.round(W.move * 100)], ['Richtsnelheid', (0.56 - W.adsTime) / 0.44, Math.round(W.adsTime * 1000) + 'ms'], ['Controle', 1 - (W.rec[0] + W.rec[1] * 0.7) / 5.6, Math.round(100 - (W.rec[0] + W.rec[1] * 0.7) / 5.6 * 100)], ['Magazijn', W.mag / 75, W.mag]];
 function attLine(k) { const a = chosenAtt(k), n = Object.entries(a).map(([s, id]) => ATT[s].list[id].name); return n.length ? n.join(' · ') : 'geen attachments'; }
-function renderLoadout() {
-  const S = G.settings, lv = myLevel();
+const statBars = (W, n = 7) => `<div class="sts">${wstat(W).slice(0, n).map(([nm, v, t]) => `<div class="st"><span>${nm}</span><i style="width:${Math.round(clamp(v, 0.05, 1) * 70)}px"></i><em style="font-style:normal;margin-left:6px">${t}</em></div>`).join('')}</div>`;
+const LTABS = [['w', 'WAPENS'], ['u', 'GRANATEN'], ['p', 'PERKS'], ['k', 'KILLSTREAKS']];
+let loadTab = 0;
+function loadInfo(el) {
+  const S = G.settings, d = el.dataset; let h = '';
+  if (d.w && WEAPONS[d.w]) { const k = d.w, W = WEAPONS[k]; h = `<b>${W.name}</b> · ${W.cls}${W.noAtt ? '' : ` · wapenlevel ${weaponLevel(k)} · ${attLine(k)}`}${statBars(W.noAtt ? W : wstats(k, chosenAtt(k)), 5)}`; }
+  else if (d.w && (TACS[d.w] || LETHS[d.w])) { const x = TACS[d.w] || LETHS[d.w]; h = `<b>${x.icon} ${x.name}</b> · ${x.desc} · oplaadtijd ${x.regen} s · ingedrukt houden om te richten`; }
+  else if (d.perk) { const p = PERKS[d.perk]; h = `<b>${p.icon} ${p.name}</b> · ${p.desc}${perkUnlocked(d.perk) ? '' : ` · <b>vrij op level ${p.lvl}</b>`}`; }
+  else if (d.ks) { const k = STREAKS.find(x => x.key === d.ks); h = `<b>${k.icon} ${k.name}</b> · ${k.kills} kills · ${k.desc}`; }
+  else if (d.a === 'gsP' || d.a === 'gsS') { const k = d.a === 'gsP' ? S.primary : S.secondary; h = `<b>${WEAPONS[k].name} aanpassen</b> · kies tot 5 onderdelen: vizier, monding, loop, laser, kolf, grepen, munitie, magazijn en trekker`; }
+  else if (d.tab) h = I.mode === 'pad' ? 'Wissel van tabblad met <b>L1</b> en <b>R1</b>' : 'Kies een tabblad';
+  else h = 'Kies je uitrusting. Wijzigingen gelden bij je volgende spawn.';
+  if ($('loadInfo').innerHTML !== h) $('loadInfo').innerHTML = h;
+}
+function renderLoadout(tabSwitch) {
+  const S = G.settings, lv = myLevel(), T = LTABS[loadTab][0];
   $('lvlTag').textContent = `LEVEL ${lv}` + (S.unlockAll ? ' · ALLES VRIJ' : '');
-  const card = (k, slot) => { const W = WEAPONS[k], l = weaponLevel(k);
-    return `<div class="btn card ${S[slot] === k ? 'sel' : ''}" data-w="${k}" data-slot="${slot}"><b>${W.name}</b><small>${W.cls}</small>${W.noAtt ? '' : `<span class="lv">WAPENLEVEL ${l}</span>`}${wstat(W).slice(0, 5).map(([n, v]) => `<div class="st"><span>${n}</span><i style="width:${Math.round(clamp(v, 0.05, 1) * 100)}%"></i></div>`).join('')}</div>`; };
-  $('loadPri').innerHTML = PRIMARIES.map(k => card(k, 'primary')).join('');
-  $('loadSec').innerHTML = SECONDARIES.map(k => card(k, 'secondary')).join('');
-  $('gsP').innerHTML = `⚙ ${WEAPONS[S.primary].name} AANPASSEN<small>${attLine(S.primary)}</small>`;
-  const sec = WEAPONS[S.secondary]; $('gsS').style.display = sec.noAtt ? 'none' : ''; $('gsS').innerHTML = `⚙ ${sec.name} AANPASSEN<small>${attLine(S.secondary)}</small>`;
-  const perks = chosenPerks();
-  $('loadPerks').innerHTML = PERK_SLOTS.map((nm, i) => `<div class="perkrow"><div class="hint2">PERK ${i + 1} · ${nm.toUpperCase()}</div><div class="cards">` +
-    Object.entries(PERKS).filter(([, p]) => p.slot === i).map(([id, p]) => { const ok = perkUnlocked(id);
-      return `<div class="btn card eqc ${perks[i] === id ? 'sel' : ''} ${ok ? '' : 'lock'}" data-perk="${id}"><b><span class="ico">${p.icon}</span> ${p.name}</b><small>${p.desc}</small>${ok ? '' : `<span class="lv">LEVEL ${p.lvl}</span>`}</div>`; }).join('') + '</div></div>').join('');
-  const ks = chosenStreaks();
-  $('loadStreak').innerHTML = STREAKS.map(k => `<div class="btn card eqc ${ks.includes(k.key) ? 'sel' : ''}" data-ks="${k.key}"><b><span class="ico">${k.icon}</span> ${k.name}</b><small>${k.desc}</small><small class="rg">${k.kills} kills</small></div>`).join('');
-  const eq = (defs, slot) => Object.entries(defs).map(([k, d]) => `<div class="btn card eqc ${S[slot] === k ? 'sel' : ''}" data-w="${k}" data-slot="${slot}"><b><span class="ico">${d.icon}</span> ${d.name}</b><small>${d.desc}</small><small class="rg">Oplaadtijd ${d.regen} s</small></div>`).join('');
-  $('loadTac').innerHTML = eq(TACS, 'tac'); $('loadLeth').innerHTML = eq(LETHS, 'leth');
-  const re = () => { save(); sfx('swap'); const f = focusI; renderLoadout(); focusI = f; setFocus(); };
-  for (const c of $('loadout').querySelectorAll('[data-slot]')) c.onclick = () => { S[c.dataset.slot] = c.dataset.w; re(); };
-  for (const c of $('loadout').querySelectorAll('[data-perk]')) c.onclick = () => { const id = c.dataset.perk; if (!perkUnlocked(id)) { sfx('empty'); return; } const p = chosenPerks(); p[PERKS[id].slot] = id; S.perks = p; re(); };
-  for (const c of $('loadout').querySelectorAll('[data-ks]')) c.onclick = () => { let k = chosenStreaks(); const id = c.dataset.ks;
+  $('loadTabs').innerHTML = `<span class="tk">L1</span>` + LTABS.map(([id, n], i) => `<div class="btn tab ${i === loadTab ? 'on' : ''}" data-tab="${i}">${n}</div>`).join('') + `<span class="tk">R1</span>`;
+  const nAtt = k => Object.keys(chosenAtt(k)).length;
+  const wcard = (k, slot) => { const W = WEAPONS[k]; return `<div class="btn mc ${S[slot] === k ? 'sel' : ''}" data-w="${k}" data-slot="${slot}"><b>${W.name}</b><small>${W.cls}</small>${W.noAtt ? '<span class="lv">&nbsp;</span>' : `<span class="lv">LV ${weaponLevel(k)} · ${nAtt(k)}/5</span>`}</div>`; };
+  const ecard = (k, d, slot) => `<div class="btn mc ${S[slot] === k ? 'sel' : ''}" data-w="${k}" data-slot="${slot}"><b><span class="ico">${d.icon}</span>${d.name}</b><small>Oplaadtijd ${d.regen} s</small></div>`;
+  let h = '';
+  if (T === 'w') {
+    h = `<div class="sec">PRIMAIR WAPEN</div><div class="g4">${PRIMARIES.map(k => wcard(k, 'primary')).join('')}</div>
+      <div class="btn gsb2" data-a="gsP">⚙ ${WEAPONS[S.primary].name} AANPASSEN <span class="cnt">${nAtt(S.primary)}/5</span><small>${attLine(S.primary)}</small></div>
+      <div class="sec">SECUNDAIR WAPEN</div><div class="g4">${SECONDARIES.map(k => wcard(k, 'secondary')).join('')}
+      ${WEAPONS[S.secondary].noAtt ? '<div></div>' : `<div class="btn gsb2" data-a="gsS" style="flex-direction:column;align-items:flex-start;gap:2px">⚙ ${WEAPONS[S.secondary].name} AANPASSEN <span class="cnt">${nAtt(S.secondary)}/5</span></div>`}</div>`;
+  } else if (T === 'u') {
+    h = `<div class="colz" style="grid-template-columns:1fr 1fr"><div><div class="sec">TACTISCH · ${PAD_NAMES[S.padMap.tac] || 'L1'} / Q</div>${Object.entries(TACS).map(([k, d]) => ecard(k, d, 'tac')).join('')}</div>
+      <div><div class="sec">DODELIJK · ${PAD_NAMES[S.padMap.leth] || 'R1'} / G</div>${Object.entries(LETHS).map(([k, d]) => ecard(k, d, 'leth')).join('')}</div></div>`;
+  } else if (T === 'p') {
+    const perks = chosenPerks();
+    h = `<div class="colz" style="grid-template-columns:repeat(3,1fr)">${PERK_SLOTS.map((nm, i) => `<div><div class="sec">PERK ${i + 1} · ${nm.toUpperCase()}</div>` +
+      Object.entries(PERKS).filter(([, p]) => p.slot === i).map(([id, p]) => { const ok = perkUnlocked(id);
+        return `<div class="btn mc ${perks[i] === id ? 'sel' : ''} ${ok ? '' : 'lock'}" data-perk="${id}"><b><span class="ico">${p.icon}</span>${p.name}</b>${ok ? '' : `<span class="lv">LEVEL ${p.lvl}</span>`}</div>`; }).join('') + '</div>').join('')}</div>`;
+  } else {
+    const ks = chosenStreaks();
+    h = `<div class="sec">KILLSTREAKS · kies er 3 (${ks.length}/3)</div><div class="g4">${STREAKS.map(k => `<div class="btn mc ${ks.includes(k.key) ? 'sel' : ''}" data-ks="${k.key}"><b><span class="ico">${k.icon}</span>${k.name}</b><small>${k.kills} kills</small></div>`).join('')}</div>`;
+  }
+  $('loadBody').innerHTML = h;
+  const re = () => { save(); sfx('swap'); const f = focusables(), el = f[focusI], key = el && (el.dataset.w || el.dataset.perk || el.dataset.ks); renderLoadout(); if (key) { const n = $('loadBody').querySelector(`[data-w="${key}"],[data-perk="${key}"],[data-ks="${key}"]`); if (n) return focusEl(n); } setFocus(); };
+  for (const c of $('loadTabs').querySelectorAll('[data-tab]')) c.onclick = () => { loadTab = +c.dataset.tab; sfx('swap'); renderLoadout(true); };
+  for (const c of $('loadBody').querySelectorAll('[data-slot]')) c.onclick = () => { S[c.dataset.slot] = c.dataset.w; re(); };
+  for (const c of $('loadBody').querySelectorAll('[data-perk]')) c.onclick = () => { const id = c.dataset.perk; if (!perkUnlocked(id)) { sfx('empty'); return; } const p = chosenPerks(); p[PERKS[id].slot] = id; S.perks = p; re(); };
+  for (const c of $('loadBody').querySelectorAll('[data-ks]')) c.onclick = () => { let k = chosenStreaks(); const id = c.dataset.ks;
     if (k.includes(id)) { if (k.length <= 1) return; k = k.filter(x => x !== id); } else { k.push(id); if (k.length > 3) k.shift(); } S.streaks = k; re(); };
+  if (tabSwitch) { const sel = $('loadBody').querySelector('.sel') || $('loadBody').querySelector('.btn'); if (sel) focusEl(sel); else setFocus(); }
+  else { const f = focusables(); if (f[focusI]) loadInfo(f[focusI]); }
 }
 function chosenStreaks() { const k = (G.settings.streaks || ['scan', 'mortar', 'napalm']).filter(x => STREAKS.some(s => s.key === x)); return k.length ? k.slice(0, 3) : STREAKS.slice(0, 3).map(s => s.key); }
-let gsKey = 'm4';
+// ---------------- wapen aanpassen ----------------
+let gsKey = 'm4', gsSlot = null;
+function gsCur() { const S = G.settings; S.att = S.att || {}; const c = S.att[gsKey] = S.att[gsKey] || {}; if (c.grip && !c.under) { c.under = c.grip; } delete c.grip; return c; }
+function gsStatsHTML(hypo) {
+  const k = gsKey, B = WEAPONS[k], cur = chosenAtt(k), base = wstat(wstats(k, cur)), now = wstat(wstats(k, hypo || cur));
+  return base.map(([n, v], i) => { const v2 = now[i][1], a = clamp(Math.min(v, v2), 0.03, 1), b = clamp(Math.max(v, v2), 0.03, 1);
+    return `<div class="st"><span>${n}</span><div class="bw"><i style="width:${Math.round(a * 100)}%;background:var(--blue)"></i>${Math.abs(v2 - v) > 0.004 ? `<i class="${v2 > v ? 'up' : 'dn'}" style="left:${Math.round(a * 100)}%;width:${Math.round((b - a) * 100)}%"></i>` : ''}</div><em>${now[i][2]}</em></div>`; }).join('');
+}
+function gsFocus(el, mouse) {
+  const d = el.dataset;
+  if (d.gslot && d.gslot !== gsSlot && !mouse) { gsSlot = d.gslot; gsRenderOpts(); for (const b of $('gsSlotList').children) b.classList.toggle('on', b.dataset.gslot === gsSlot); }
+  if (d.opt !== undefined) { const hy = Object.assign({}, chosenAtt(gsKey)); if (d.opt) hy[gsSlot] = d.opt; else delete hy[gsSlot]; $('gsStats').innerHTML = gsStatsHTML(hy);
+    const a = d.opt && ATT[gsSlot].list[d.opt]; $('gsMsg').innerHTML = a ? `<b>${a.name}</b> · ${a.desc}${attUnlocked(gsKey, d.opt) ? '' : ` · <b>vrij op wapenlevel ${a.lv}</b>`}` : `Geen ${ATT[gsSlot].name.toLowerCase()}: standaard`; }
+  else { $('gsStats').innerHTML = gsStatsHTML(); $('gsMsg').innerHTML = I.mode === 'pad' ? `✕ kiezen · ◀ ▶ tussen plekken en onderdelen · ${PAD_NAMES[2]} onderdeel eraf · L1/R1 vorige/volgende plek` : 'Kies een plek links en een onderdeel rechts. Maximaal 5 onderdelen.'; }
+}
+function gsRenderSlots() {
+  const k = gsKey, cur = chosenAtt(k), sl = slotsFor(k);
+  if (!sl.includes(gsSlot)) gsSlot = sl[0];
+  $('gsSlotList').innerHTML = sl.map(s => { const id = cur[s]; return `<div class="btn slot ${s === gsSlot ? 'on' : ''} ${id ? 'has' : 'none'}" data-gslot="${s}"><em>${ATT[s].icon} ${ATT[s].name.toUpperCase()}</em><b>${id ? ATT[s].list[id].name : 'Geen'}</b></div>`; }).join('');
+  for (const c of $('gsSlotList').querySelectorAll('[data-gslot]')) c.onclick = () => { gsSlot = c.dataset.gslot; for (const b of $('gsSlotList').children) b.classList.toggle('on', b === c); gsRenderOpts(); const sel = $('gsOpts').querySelector('.sel') || $('gsOpts').querySelector('.btn'); if (sel && I.mode === 'pad') focusEl(sel); };
+  $('gsCount').textContent = `${Object.keys(cur).length}/5 ONDERDELEN`;
+}
+function gsRenderOpts() {
+  const k = gsKey, cur = chosenAtt(k), sl = gsSlot; if (!sl) { $('gsOpts').innerHTML = ''; return; }
+  $('gsOpts').innerHTML = `<div class="sec">${ATT[sl].name.toUpperCase()}</div><div class="btn opt2 ${!cur[sl] ? 'sel' : ''}" data-opt=""><b>Geen</b><small>Standaard</small></div>` +
+    attOptions(k, sl).map(id => { const a = ATT[sl].list[id], ok = attUnlocked(k, id);
+      return `<div class="btn opt2 ${cur[sl] === id ? 'sel' : ''} ${ok ? '' : 'lock'}" data-opt="${id}"><b>${a.name}${a.own ? `<span class="own">${WEAPONS[k].name.toUpperCase()}</span>` : ''}</b><small>${a.desc}</small>${ok ? '' : `<span class="lv">WAPENLEVEL ${a.lv}</span>`}</div>`; }).join('');
+  for (const c of $('gsOpts').querySelectorAll('[data-opt]')) c.onclick = () => gsPick(c.dataset.opt);
+}
+function gsPick(id) {
+  const k = gsKey, sl = gsSlot, cur = gsCur(), now = chosenAtt(k);
+  if (id && !attUnlocked(k, id)) { sfx('empty'); $('gsMsg').innerHTML = `<b>Nog op slot</b> · vrij op wapenlevel ${ATT[sl].list[id].lv}`; return; }
+  if (id && !now[sl] && Object.keys(now).length >= MAX_ATT) { sfx('empty'); $('gsMsg').innerHTML = '<b>Maximaal 5 onderdelen.</b> Haal eerst ergens iets af (kies "Geen" of druk op ' + PAD_NAMES[2] + ').'; return; }
+  // opgeslagen keuzes die niet meer gelden opruimen, zodat het tellen klopt
+  for (const s of Object.keys(cur)) if (now[s] !== cur[s]) delete cur[s];
+  if (id) cur[sl] = id; else delete cur[sl];
+  save(); sfx('swap'); gsRefresh(true);
+}
+function gsRemove(el) { if (!el) return; const s = el.dataset.gslot || (el.dataset.opt !== undefined ? gsSlot : null); if (!s) return; const cur = gsCur(); if (cur[s]) { delete cur[s]; save(); sfx('swap'); gsSlot = s; gsRefresh(true); } }
+function gsCycleSlot(d) { const sl = slotsFor(gsKey); if (!sl.length) return; gsSlot = sl[(sl.indexOf(gsSlot) + d + sl.length) % sl.length]; sfx('ui'); gsRenderSlots(); gsRenderOpts(); const b = $('gsSlotList').querySelector('.slot.on'); if (b) focusEl(b); }
+function gsRefresh(keepFocus) {
+  const f = focusables(), el = f[focusI], wasOpt = el && el.dataset.opt !== undefined, wasSlot = el && el.dataset.gslot;
+  gsRenderSlots(); gsRenderOpts(); $('gsStats').innerHTML = gsStatsHTML(); gsPreviewSet(gsKey, chosenAtt(gsKey));
+  if (keepFocus) { const n = wasOpt ? $('gsOpts').querySelector('.sel') : wasSlot ? $('gsSlotList').querySelector(`[data-gslot="${wasSlot}"]`) : null; if (n) return focusEl(n); }
+  setFocus();
+}
 function renderGunsmith() {
   const S = G.settings, k = gsKey, B = WEAPONS[k], l = weaponLevel(k), x = wxp(k);
-  S.att = S.att || {}; const cur = S.att[k] = S.att[k] || {};
   $('gsTitle').textContent = `${B.name} AANPASSEN`;
   const prog = l >= WMAX ? 1 : (x - wxpFor(l)) / (wxpFor(l + 1) - wxpFor(l));
-  $('gsLvl').innerHTML = `WAPENLEVEL ${l}${l >= WMAX ? ' (max)' : ` · ${x - wxpFor(l)} / ${wxpFor(l + 1) - wxpFor(l)} XP tot level ${l + 1}`}${S.unlockAll ? ' · alles vrijgespeeld' : ''}<div class="bar"><i style="width:${Math.round(prog * 100)}%"></i></div>`;
-  const base = wstat(B), now = wstat(wstats(k, chosenAtt(k)));
-  $('gsStats').innerHTML = base.map(([n, v], i) => { const v2 = now[i][1], a = clamp(Math.min(v, v2), 0.03, 1), b = clamp(Math.max(v, v2), 0.03, 1);
-    return `<div class="st"><span>${n}</span><div class="bw"><i style="width:${Math.round(a * 100)}%;background:var(--blue)"></i>${Math.abs(v2 - v) > 0.004 ? `<i class="${v2 > v ? 'up' : 'dn'}" style="left:${Math.round(a * 100)}%;width:${Math.round((b - a) * 100)}%"></i>` : ''}</div><em>${now[i][2]}</em></div>`; }).join('');
-  $('gsSlots').innerHTML = slotsFor(k).map(sl => `<div class="slotrow"><div class="hint2">${ATT[sl].name.toUpperCase()}</div><div class="cards">` +
-    `<div class="btn card ${!cur[sl] ? 'sel' : ''}" data-sl="${sl}" data-id=""><b>Geen</b><small>Standaard</small></div>` +
-    Object.entries(ATT[sl].list).map(([id, a]) => { const ok = attUnlocked(k, id);
-      return `<div class="btn card ${cur[sl] === id && ok ? 'sel' : ''} ${ok ? '' : 'lock'}" data-sl="${sl}" data-id="${id}"><b>${a.name}</b><small>${a.desc}</small>${ok ? '' : `<span class="lv">WAPENLEVEL ${attUnlockLevel(id)}</span>`}</div>`; }).join('') + '</div></div>').join('');
-  for (const c of $('gsSlots').querySelectorAll('[data-sl]')) c.onclick = () => { const id = c.dataset.id; if (id && !attUnlocked(k, id)) { sfx('empty'); return; }
-    if (id) cur[c.dataset.sl] = id; else delete cur[c.dataset.sl]; save(); sfx('swap'); const f = focusI; renderGunsmith(); focusI = f; setFocus(); };
+  $('gsLvl').innerHTML = `${KLASSE_NAAM[KLASSE[k]] || B.cls} · WAPENLEVEL ${l}${l >= WMAX ? ' (max)' : ` · ${x - wxpFor(l)} / ${wxpFor(l + 1) - wxpFor(l)} XP tot level ${l + 1}`}${S.unlockAll ? ' · alles vrijgespeeld' : ''}<div class="bar"><i style="width:${Math.round(prog * 100)}%"></i></div>`;
+  gsSlot = null; gsRefresh(false);
+  const first = $('gsSlotList').querySelector('.btn'); if (first) focusEl(first);
+}
+// 3D-voorbeeld van het wapen met de gekozen onderdelen
+const gsPrev = { scene: null, cam: null, pivot: null, gun: null, t: 0, ck: '' };
+function gsPreviewSet(k, att) {
+  if (!gsPrev.scene) {
+    const sc = gsPrev.scene = new THREE.Scene(); sc.environment = env; sc.environmentIntensity = 1.5;
+    sc.add(new THREE.HemisphereLight(0xdfe8ff, 0x30343c, 2.2)); const dl = new THREE.DirectionalLight(0xffffff, 3.2); dl.position.set(2, 3, 4); sc.add(dl); const rl = new THREE.DirectionalLight(0x6fb8ff, 1.2); rl.position.set(-3, 1, -2); sc.add(rl);
+    gsPrev.cam = new THREE.PerspectiveCamera(28, 2, 0.01, 20); gsPrev.pivot = new THREE.Group(); sc.add(gsPrev.pivot);
+  }
+  const ck = k + '|' + Object.entries(att || {}).map(e => e.join(':')).join(','); if (ck === gsPrev.ck) return; gsPrev.ck = ck;
+  if (gsPrev.gun) { gsPrev.pivot.remove(gsPrev.gun); gsPrev.gun.traverse(o => { if (o.isMesh && o.geometry) o.geometry.dispose(); }); }
+  const g = buildGun(k, true, att); const box = new THREE.Box3().setFromObject(g), c = box.getCenter(new THREE.Vector3()), sz = box.getSize(new THREE.Vector3());
+  g.position.sub(c); gsPrev.gun = g; gsPrev.pivot.add(g); gsPrev.sz = sz;
+}
+function renderGsPreview(dt) {
+  const el = $('gsView'), r = el.getBoundingClientRect(); if (!gsPrev.gun || r.width < 20) return false;
+  gsPrev.t += dt; gsPrev.pivot.rotation.set(0.12 + Math.sin(gsPrev.t * 0.4) * 0.05, Math.PI / 2 + Math.sin(gsPrev.t * 0.35) * 0.55, 0);
+  const H = window.innerHeight, cam2 = gsPrev.cam; cam2.aspect = r.width / r.height; cam2.updateProjectionMatrix();
+  { const vf = cam2.fov * Math.PI / 360, hf = Math.atan(Math.tan(vf) * cam2.aspect), sz = gsPrev.sz, d = Math.max(sz.y * 0.5 / Math.tan(vf), sz.z * 0.5 / Math.tan(hf)) * 1.18 + sz.x; cam2.position.set(0, d * 0.06, d); cam2.lookAt(0, 0, 0); }
+  const cc = renderer.getClearColor(new THREE.Color()), ca = renderer.getClearAlpha();
+  renderer.setClearColor(0x0b1119, 1); renderer.clear();
+  renderer.setViewport(r.left, H - r.bottom, r.width, r.height); renderer.setScissor(r.left, H - r.bottom, r.width, r.height); renderer.setScissorTest(true);
+  renderer.setClearColor(0x16202c, 1); renderer.clear(); renderer.render(gsPrev.scene, cam2);
+  renderer.setScissorTest(false); renderer.setViewport(0, 0, window.innerWidth, window.innerHeight); renderer.setClearColor(cc, ca);
+  return true;
 }
 const OPTS = [
   ['sens', 'Muisgevoeligheid', 'range', 0.2, 3, 0.1], ['padSens', 'Controller-gevoeligheid', 'range', 0.3, 2.5, 0.1], ['touchSens', 'Touch-gevoeligheid', 'range', 0.3, 2.5, 0.1],
-  ['adsSens', 'Gevoeligheid bij richten', 'range', 0.4, 1.3, 0.05], ['fov', 'Gezichtsveld (FOV)', 'range', 65, 105, 1],
+  ['adsSens', 'Richten: ijzer / red dot / holo', 'range', 0.3, 1.6, 0.05], ['adsAcog', 'Richten: 2x / 3x vizier', 'range', 0.3, 1.6, 0.05], ['adsScope', 'Richten: sluipschutterskijker', 'range', 0.3, 1.6, 0.05], ['fov', 'Gezichtsveld (FOV)', 'range', 65, 105, 1],
   ['assist', 'Richthulp (controller/touch)', 'bool'], ['invertY', 'Y-as omkeren', 'bool'], ['sound', 'Geluid', 'bool'],
   ['gfx', 'Graphics', 'list', ['laag', 'normaal', 'hoog']], ['diff', 'Moeilijkheid bots', 'list', ['easy', 'normal', 'hard']],
   ['events', 'Kaart-events (alarm, storm, stroomstoring, kraan)', 'bool'], ['unlockAll', 'Alles vrijgespeeld (om te testen)', 'bool'],
@@ -560,7 +721,7 @@ function frame() {
   if (G.hold && G.state === 'play') { player.updateCam && player.viewmodel(0); updateHUD(); updateAbilityHUD(); }
   else if (G.state === 'play') {
     G.time += dt;
-    for (const a of G.actors) if (a.alive && a.kit) updateKit(a, dt);
+    for (const a of G.actors) if (a.kit) updateKit(a, dt);
     player.update(dt);
     for (const b of G.bots) b.update(dt);
     updateAbilities(dt); updateGlow(); updateEvents(dt);
@@ -574,6 +735,7 @@ function frame() {
   }
   if (W.reactorGlow) W.reactorGlow.rotation && (W.reactorGlow.rotation.y += dt * 0.6);
   updateFx(G.state === 'paused' ? 0 : dt);
+  if (panel === 'gunsmith' && renderGsPreview(dt)) return;
   renderer.clear(); renderer.render(scene, cam);
   if ((G.state === 'play' || G.state === 'paused') && player.alive && !G.ctrl) { renderer.clearDepth(); renderer.render(player.vmScene, player.vmCam); }
 }
@@ -593,5 +755,5 @@ boot().then(() => { bootDone = true; }, e => showBootError((e && e.message) || S
 // hulp voor testen in de console
 import * as PM from './player.js';
 import * as AB from './abilities.js';
-window.__bf = { G, actions, I, PM, THREE, AB, get renderer() { return renderer; }, get scene() { return scene; } };
-window.__bf.sim = (n, dt = 1 / 30) => { for (let i = 0; i < n && G.state === 'play'; i++) { G.time += dt; for (const a of G.actors) if (a.alive && a.kit) updateKit(a, dt); player.update(dt); for (const b of G.bots) b.update(dt); updateAbilities(dt); updateEvents(dt); updateMatch(dt); updateFx(dt); } };
+window.__bf = { G, actions, I, PM, THREE, AB, charPortrait, makeSoldier, CLIPS, nav: (d, x) => menuNav(d, x), focused: () => { const f = focusables()[focusI]; return f ? f.textContent.trim().slice(0, 40) : null; }, get panel() { return panel; }, get renderer() { return renderer; }, get scene() { return scene; } };
+window.__bf.sim = (n, dt = 1 / 30) => { for (let i = 0; i < n && G.state === 'play'; i++) { G.time += dt; for (const a of G.actors) if (a.kit) updateKit(a, dt); player.update(dt); for (const b of G.bots) b.update(dt); updateAbilities(dt); updateEvents(dt); updateMatch(dt); updateFx(dt); } };

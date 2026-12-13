@@ -16,6 +16,8 @@ const NAMES = {
   sneeuw: ['SNEEUWSTORM', 'Zicht bijna nul — vijanden zien jou ook slecht'],
   kantoor: ['STROOMSTORING', 'Het licht valt uit en er komt onweer'],
   haven: ['KRAAN IN BEWEGING', 'Een container wordt neergezet — niet eronder gaan staan!'],
+  station: ['TREINVERKEER', 'Er razen treinen door het station — blijf van het spoor!'],
+  medina: ['DE TUNNEL LOOPT ONDER', 'Water stroomt de kelder in — je hebt 15 seconden om eruit te komen!'],
 };
 export function eventName() { return ev && ev.on ? NAMES[ev.key][0] : ''; }
 
@@ -145,6 +147,91 @@ const FX = {
       for (const o of g.children) if (o.userData.cable) { const h = 15 - g.position.y - 2.6; o.scale.y = Math.max(0.1, h); o.position.y = 2.6 + h / 2; }
     },
     end() {},
+  },
+};
+// ligt een punt boven/in een van de overstromende rechthoeken?
+const inRects = (rects, p) => rects.some(r => p.x > r[0] - 0.2 && p.x < r[2] + 0.2 && p.z > r[1] - 0.2 && p.z < r[3] + 0.2);
+FX.medina = {
+  start() {
+    const W = G.world, F = W.flood; if (!F) return;
+    const mat = new THREE.MeshStandardMaterial({ color: '#2b7b96', roughness: 0.06, metalness: 0.2, transparent: true, opacity: 0.82, depthWrite: false, side: THREE.DoubleSide });
+    ev.water = F.rects.map(r => { const m = new THREE.Mesh(new THREE.BoxGeometry(r[2] - r[0], 1, r[3] - r[1]), mat); m.position.set((r[0] + r[2]) / 2, F.y, (r[1] + r[3]) / 2); m.scale.y = 0.01; m.renderOrder = 2; R.scene.add(m); extra.push(m); return m; });
+    // waterval door de trapgaten (sier)
+    ev.falls = [];
+    for (const r of F.falls || []) { const m = new THREE.Mesh(new THREE.PlaneGeometry(r[3], 3.2), new THREE.MeshBasicMaterial({ color: '#9fd8ea', transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide })); m.position.set(r[0], -1.6, r[1]); m.rotation.y = r[2]; R.scene.add(m); extra.push(m); ev.falls.push(m); }
+    for (const r of F.rects) blockNav(r[0] - 0.6, r[1] - 0.6, r[2] + 0.6, r[3] + 0.6, -5, -0.9, true);
+    ev.hs = W.hotspots; W.hotspots = W.hotspots.filter(h => !(h.y < -1 && inRects(F.rects, h)));
+    for (const b of G.bots) { if (b.hold && b.hold.spot.y < -1) b.hold = null; b.goal = null; b.path = null; }
+    ev.next = 0; ev.tick = 0; ev.under = false; ev.fog = null; ev.said = 15; sfx('alarm');
+  },
+  update(dt, k, left) {
+    const W = G.world, F = W.flood; if (!F || !ev.water) return;
+    const rise = clamp(k / 15, 0, 1), fall = clamp((left - 1) / 7, 0, 1);
+    const lv = F.y + (F.top - F.y) * Math.pow(rise, 1.4) * fall; ev.level = lv;
+    for (const m of ev.water) { const h = Math.max(0.01, lv - F.y); m.scale.y = h; m.position.y = F.y + h / 2; }
+    for (const m of ev.falls) { m.visible = k < 16; m.material.opacity = 0.35 + 0.2 * Math.sin(G.time * 20 + m.position.x); }
+    // aftellen en alarm zolang je nog weg kunt
+    if (k < 15 && G.time > ev.next) { ev.next = G.time + 1.5; sfx('alarm'); }
+    const s = Math.ceil(15 - k); if (k < 15 && s <= 10 && s < ev.said && (s === 10 || s <= 5) && G.player && inRects(F.rects, G.player.pos) && G.player.pos.y < -0.9) { ev.said = s; G.onEvent && G.onEvent('ERUIT! ' + s, 'De tunnel loopt vol water'); }
+    // na 15 s: wie nog onder water is, verdrinkt
+    ev.tick -= dt;
+    if (k >= 15 && left > 3 && ev.tick <= 0) { ev.tick = 0.5;
+      for (const a of G.actors) if (a.alive && !a.isDrone && !a.isDummy && a.pos.y + 1.1 < lv && inRects(F.rects, a.pos)) applyDamage(a, 26, { team: -1, neutral: true, name: 'Water' }, 'body', new V3(0, -1, 0), 'drown'); }
+    // onder water kijken: blauw en wazig
+    const c = G.cam.position, under = c.y < lv - 0.02 && inRects(F.rects, c), f = R.scene.fog;
+    if (under && !ev.under) { ev.under = true; ev.fog = [f.near, f.far, f.color.clone()]; f.near = 0.2; f.far = 9; f.color.set('#1e5f74'); }
+    else if (!under && ev.under) { ev.under = false; if (ev.fog) { f.near = ev.fog[0]; f.far = ev.fog[1]; f.color.copy(ev.fog[2]); } }
+  },
+  end(hard) {
+    const W = G.world, F = W.flood; if (ev.hs) W.hotspots = ev.hs;
+    if (ev.under && ev.fog) { const f = R.scene.fog; f.near = ev.fog[0]; f.far = ev.fog[1]; f.color.copy(ev.fog[2]); ev.under = false; }
+    if (!hard && F) for (const r of F.rects) blockNav(r[0] - 0.6, r[1] - 0.6, r[2] + 0.6, r[3] + 0.6, -5, -0.9, false);
+  },
+};
+FX.station = {
+  start() {
+    const W = G.world, T = W.train; if (!T) return;
+    // trein: twee rijtuigen
+    const body = new THREE.MeshStandardMaterial({ color: '#cfd5dc', roughness: 0.35, metalness: 0.6 }), band = new THREE.MeshStandardMaterial({ color: '#c8322a', roughness: 0.5 }),
+      win = new THREE.MeshStandardMaterial({ color: '#1b232d', roughness: 0.1, metalness: 0.5 }), lampM = new THREE.MeshBasicMaterial({ color: '#fff6d0' });
+    const g = new THREE.Group(), L = 17;
+    for (let i = 0; i < 2; i++) { const zc = -i * (L + 0.8) - L / 2;
+      const b = new THREE.Mesh(new THREE.BoxGeometry(3.0, 3.1, L), body); b.position.set(0, 1.85, zc); b.castShadow = true; g.add(b);
+      const st = new THREE.Mesh(new THREE.BoxGeometry(3.04, 0.35, L), band); st.position.set(0, 1.0, zc); g.add(st);
+      const w = new THREE.Mesh(new THREE.BoxGeometry(3.05, 0.8, L - 2), win); w.position.set(0, 2.3, zc); g.add(w);
+      const r = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.3, L - 0.6), win); r.position.set(0, 3.5, zc); g.add(r); }
+    for (const s of [-0.9, 0.9]) { const l = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.25, 0.05), lampM); l.position.set(s, 1.2, 0.02); g.add(l); }
+    g.visible = false; R.scene.add(g); extra.push(g); ev.trainG = g; ev.trainLen = 2 * L + 0.8;
+    // waarschuwingslampen langs beide sporen
+    ev.warnM = new THREE.MeshBasicMaterial({ color: '#ff2a1a', transparent: true, opacity: 0 });
+    ev.warn = T.tracks.map(cx => { const m = new THREE.Group(); for (const sx of [-1.85, 1.85]) { const s = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.12, 40), ev.warnM); s.position.set(cx + sx, T.y + 0.35, 0); m.add(s); } R.scene.add(m); extra.push(m); m.visible = false; return m; });
+    blockNav(-4.2, -27, 4.2, 27, -6, -4.2, true);
+    ev.hs = W.hotspots; W.hotspots = W.hotspots.filter(h => !(h.y < -4.2 && Math.abs(h.x) < 4.2));
+    for (const b of G.bots) { if (b.hold && b.hold.spot.y < -4.2) b.hold = null; b.goal = null; b.path = null; }
+    ev.pass = null; ev.nextTrain = G.time + 5; ev.track = Math.random() < 0.5 ? 0 : 1; ev.hornAt = 0;
+  },
+  update(dt, k, left) {
+    const W = G.world, T = W.train; if (!T || !ev.trainG) return;
+    const g = ev.trainG, P = G.player;
+    // volgende trein aankondigen (4 s knipperen + toeter)
+    if (!ev.pass && left > 6) {
+      const tt = ev.nextTrain - G.time, w = ev.warn[ev.track];
+      w.visible = tt < 4.5; ev.warnM.opacity = tt < 4.5 ? (Math.sin(G.time * 14) > 0 ? 0.95 : 0.15) : 0;
+      if (tt < 4.5 && G.time > ev.hornAt) { ev.hornAt = G.time + 2; sfx('horn'); if (P && P.alive && P.pos.y < -4 && Math.abs(P.pos.x) < 4.2) G.onEvent && G.onEvent('TREIN!', 'Van het spoor af!'); }
+      if (tt <= 0) { const dir = Math.random() < 0.5 ? 1 : -1; ev.pass = { cx: T.tracks[ev.track], dir, z: -dir * T.z }; g.position.set(ev.pass.cx, T.y, ev.pass.z); g.rotation.y = dir > 0 ? 0 : Math.PI; g.visible = true; w.visible = false; sfx('wind'); }
+    }
+    if (ev.pass) {
+      const p = ev.pass; p.z += p.dir * 34 * dt; g.position.z = p.z;
+      // de trein loopt van kop (p.z) naar staart (p.z - dir*len)
+      const zA = Math.min(p.z, p.z - p.dir * ev.trainLen), zB = Math.max(p.z, p.z - p.dir * ev.trainLen);
+      for (const a of G.actors) if (a.alive && !a.isDummy && Math.abs(a.pos.x - p.cx) < 1.75 && a.pos.y < T.y + 3.2 && a.pos.z > zA - 0.4 && a.pos.z < zB + 0.4) applyDamage(a, 999, { team: -1, neutral: true, name: 'Trein' }, 'body', new V3(0, 0, p.dir), 'train');
+      if (P && P.alive) { const d = Math.abs(P.pos.x - p.cx) + Math.max(0, zA - P.pos.z, P.pos.z - zB); if (d < 9) P.shake = Math.max(P.shake || 0, 0.25 * (1 - d / 9)); }
+      if (Math.abs(p.z) > T.z + ev.trainLen) { ev.pass = null; g.visible = false; ev.track = 1 - ev.track; ev.nextTrain = G.time + rand(7, 10); }
+    }
+  },
+  end(hard) {
+    const W = G.world; if (ev.hs) W.hotspots = ev.hs;
+    if (!hard) blockNav(-4.2, -27, 4.2, 27, -6, -4.2, false);
   },
 };
 function land() {

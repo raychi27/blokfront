@@ -6,7 +6,7 @@ import { makeSoldier, setSoldierWeapon, CLIPS } from './models.js';
 import { fireBullet, makeNoise, applyDamage } from './combat.js';
 import { shot, sfx } from './audio.js';
 import { muzzleFlash } from './fx.js';
-import { makeKit, mods, useTac, useLeth, useUlt, useStreak, activeC4 } from './abilities.js';
+import { makeKit, mods, useTac, useLeth, useAbility, useStreak, activeC4 } from './abilities.js';
 
 const D = Math.PI / 180;
 export const DIFF = {
@@ -21,16 +21,16 @@ const BOT_PERKS = { rusher: ['taai', 'licht', 'stil'], camper: ['explo', 'vast',
   sneak: ['taai', 'licht', 'spook'], allround: ['taai', 'snel', 'spotter'] };
 const BASE = { chase: 0.5, flank: 0.3, hold: 0, follow: 0, crouch: 0.25, strafe: 1, retreat: 0.3, hear: 36, tacUse: 0.4, lethUse: 0.4, aim: 1, push: false, coverReload: false, sprint: false };
 export const STYLES = {
-  rusher: { name: 'Bestormer', desc: 'rent recht op gevechten af', char: 'flits', w: ['mp5', 'vector', 'm870'], tac: 'stun', leth: 'semtex', chase: 0.95, flank: 0.15, crouch: 0.05, strafe: 1.3, retreat: 0, hear: 42, tacUse: 0.7, lethUse: 0.6, push: true, sprint: true },
-  camper: { name: 'Kampeerder', desc: 'ligt op de loer op een vaste plek', char: 'havik', w: ['m4', 'ak', 'rpk'], tac: 'smoke', leth: 'c4', chase: 0.1, flank: 0, hold: 1, holdPref: 'cover', holdTime: [25, 45], crouch: 0.85, strafe: 0.1, retreat: 0.35, hear: 26, tacUse: 0.3, lethUse: 0.5, coverReload: true, aim: 0.85 },
+  rusher: { name: 'Bestormer', desc: 'rent recht op gevechten af', char: 'ram', w: ['mp5', 'vector', 'm870'], tac: 'stun', leth: 'semtex', chase: 0.95, flank: 0.15, crouch: 0.05, strafe: 1.3, retreat: 0, hear: 42, tacUse: 0.7, lethUse: 0.6, push: true, sprint: true },
+  camper: { name: 'Kampeerder', desc: 'ligt op de loer achter zijn muur', char: 'beton', w: ['m4', 'ak', 'rpk'], tac: 'smoke', leth: 'c4', chase: 0.1, flank: 0, hold: 1, holdPref: 'cover', holdTime: [25, 45], crouch: 0.85, strafe: 0.1, retreat: 0.35, hear: 26, tacUse: 0.3, lethUse: 0.5, coverReload: true, aim: 0.85 },
   sniper: { name: 'Uitkijk', desc: 'houdt lange lijnen vanaf hoge plekken', char: 'havik', w: ['sks', 'sks', 'l96'], tac: 'smoke', leth: 'knife', chase: 0.15, hold: 1, holdPref: 'high', holdTime: [20, 35], crouch: 0.5, strafe: 0.3, retreat: 0.4, hear: 30, aim: 0.7, coverReload: true },
   flanker: { name: 'Flankeerder', desc: 'loopt om via tunnel en loopbruggen', char: 'flits', w: ['mp5', 'vector', 'm4'], tac: 'flash', leth: 'frag', chase: 0.8, flank: 0.9, crouch: 0.1, retreat: 0.25, hear: 38, tacUse: 0.5, lethUse: 0.5, sprint: true },
   tactician: { name: 'Tacticus', desc: 'gooit eerst granaten, dan pas naar binnen', char: 'atlas', w: ['m4', 'ak'], tac: 'flash', leth: 'frag', chase: 0.6, flank: 0.4, crouch: 0.3, strafe: 0.8, retreat: 0.4, hear: 35, tacUse: 1, lethUse: 0.9, coverReload: true },
   medic: { name: 'Hospik', desc: 'blijft bij teamgenoten en geneest ze', char: 'atlas', w: ['mp5', 'm4'], tac: 'medic', leth: 'thermite', chase: 0.4, follow: 1, crouch: 0.2, strafe: 0.8, retreat: 0.45, hear: 32, tacUse: 0.8, coverReload: true },
-  hunter: { name: 'Jager', desc: 'volgt elk geluid tot hij je vindt', char: 'havik', w: ['m4', 'mp5'], tac: 'stim', leth: 'knife', chase: 1, flank: 0.3, crouch: 0.15, retreat: 0.2, hear: 55, tacUse: 0.6, lethUse: 0.7, sprint: true },
-  anchor: { name: 'Verdediger', desc: 'houdt het midden vast', char: 'ram', w: ['rpk', 'ak'], tac: 'smoke', leth: 'c4', chase: 0.25, hold: 1, holdPref: 'mid', holdTime: [15, 25], crouch: 0.4, strafe: 0.6, retreat: 0.4, hear: 30, coverReload: true },
-  sneak: { name: 'Sluiper', desc: 'piekt, schiet en verdwijnt weer', char: 'ram', w: ['m4', 'mp5', 'sks'], quiet: true, tac: 'stim', leth: 'semtex', chase: 0.5, flank: 0.6, crouch: 0.5, strafe: 0.7, retreat: 0.6, hear: 35, coverReload: true },
-  allround: { name: 'Allrounder', desc: 'doet van alles een beetje', char: 'ram', w: ['m4', 'ak', 'mp5', 'vector', 'm870'], tac: 'stun', leth: 'frag', chase: 0.6, flank: 0.35, retreat: 0.3, hear: 38, tacUse: 0.5, lethUse: 0.5 },
+  hunter: { name: 'Jager', desc: 'volgt elk geluid tot hij je vindt', char: 'lynx', w: ['m4', 'mp5'], tac: 'stim', leth: 'knife', chase: 1, flank: 0.3, crouch: 0.15, retreat: 0.2, hear: 55, tacUse: 0.6, lethUse: 0.7, sprint: true },
+  anchor: { name: 'Verdediger', desc: 'houdt het midden vast', char: 'beton', w: ['rpk', 'ak'], tac: 'smoke', leth: 'c4', chase: 0.25, hold: 1, holdPref: 'mid', holdTime: [15, 25], crouch: 0.4, strafe: 0.6, retreat: 0.4, hear: 30, coverReload: true },
+  sneak: { name: 'Sluiper', desc: 'piekt, schiet en verdwijnt weer', char: 'lynx', w: ['m4', 'mp5', 'sks'], quiet: true, tac: 'stim', leth: 'semtex', chase: 0.5, flank: 0.6, crouch: 0.5, strafe: 0.7, retreat: 0.6, hear: 35, coverReload: true },
+  allround: { name: 'Allrounder', desc: 'doet van alles een beetje', char: 'havik', w: ['m4', 'ak', 'mp5', 'vector', 'm870'], tac: 'stun', leth: 'frag', chase: 0.6, flank: 0.35, retreat: 0.3, hear: 38, tacUse: 0.5, lethUse: 0.5 },
 };
 for (const k in STYLES) STYLES[k] = Object.assign({ key: k }, BASE, STYLES[k]);
 
@@ -63,6 +63,7 @@ export class Bot {
     this.pos.set(s.x, s.y, s.z); this.vel.set(0, 0, 0); this.yaw = this.lookYaw = s.yaw; this.pitch = 0; this.hp = 100; this.shield = SHIELD; this.alive = true; this.mag = WEAPONS[this.weaponKey].mag;
     this.reloadT = -1; this.trav = null; this.target = null; this.mem.clear(); this.path = null; this.goal = null; this.crouch = false; this.alert = 0; this.lastHit = -9;
     this.mode = null; this.hold = null; this.commit = null; this.pushUntil = 0;
+    this.nextShot = 0; this.meleeCd = 0; this.reactAt = 0; this.lastShot = -9; this.burst = 0; this.seen = false; this.turnTo = null;
     const S = this.S; S.root.visible = true; S.root.position.copy(this.pos); S.root.rotation.y = this.yaw + Math.PI;
     for (const d of this.act.death) { d.stop(); } this.act.reload.stop();
     this.dead = false;
@@ -136,7 +137,7 @@ export class Bot {
     return new V3(t.pos.x, y, t.pos.z);
   }
   perceive(Dd) {
-    const eye = this.eye(), fwdYaw = this.yaw; let best = null, bs = 1e9;
+    const eye = this.eye(), fwdYaw = this.yaw; let best = null, bs = 1e9, bSmoke = false;
     // scanner van het eigen team: iedereen ongeveer bekend
     if (G.scan && G.scan[this.team] > G.time && Math.random() < 0.15) for (const a of G.actors) if (a.alive && a.team !== this.team && !a.isDrone && !(a.perks && a.perks.includes('spook'))) { const m = this.mem.get(a); if (!m || G.time - m.t > 1.5) this.remember(a, false, 0.55); }
     for (const a of G.actors) {
@@ -145,14 +146,19 @@ export class Bot {
       if (dist > (G.visRange || 70)) continue;
       const ang = Math.abs(angDiff(fwdYaw, Math.atan2(-d.x, -d.z)));
       const fov = (this.alert > 0 ? 200 : Dd.fov) * D / 2;
-      const close = dist < 3.5;
+      const close = dist < (a.kit && a.kit.char === 'lynx' ? 1.4 : 3.5);
       let vis = false;
       if (ang < fov || close) { vis = G.world.los(eye, head) || (!a.isDrone && G.world.los(eye, new V3(a.pos.x, a.pos.y + a.height * 0.55, a.pos.z))); }
       if (vis) {
-        const notice = dist < 25 || Math.random() < (a.crouched ? 0.35 : 0.7) || (this.mem.get(a) && this.mem.get(a).vis);
-        if (notice) { this.remember(a, true); const s = dist * (a === this.target ? 0.6 : 1) * (a.isDrone ? 1.6 : 1); if (s < bs) { bs = s; best = a; } }
-      } else { const m = this.mem.get(a); if (m) m.vis = false; }
+        const notice = dist < (a.prone ? 12 : 25) || Math.random() < (a.prone ? 0.18 : a.crouched ? 0.35 : 0.7) || (this.mem.get(a) && this.mem.get(a).vis);
+        if (notice) { this.remember(a, true); const s = dist * (a === this.target ? 0.6 : 1) * (a.isDrone ? 1.6 : 1); if (s < bs) { bs = s; best = a; bSmoke = false; } }
+      } else {
+        const m = this.mem.get(a); if (m) m.vis = false;
+        // in de rook: alleen als de bot net weet dat je daar zit (gezien of gehoord), dan schiet hij er slecht gericht in
+        if (m && G.time - m.t < 2.5 && (ang < fov || close) && G.world.losRaw && G.world.losRaw(eye, head)) { const s = dist * 1.4 + 6; if (s < bs) { bs = s; best = a; bSmoke = true; } }
+      }
     }
+    this.smokeTgt = !!best && bSmoke;
     if (best !== this.target) {
       if (best) { this.reactAt = G.time + rand(...Dd.react) * (this.alert > 0 ? 0.6 : 1) * (this.hold && this.hold.arrived ? 0.75 : 1); const e = Dd.err * D * this.st.aim; this.aimErr.set(rand(-e, e), rand(-e * 0.6, e * 0.4)); this.burst = 0; this.headAim = Math.random() < 0.2; }
       this.target = best;
@@ -176,12 +182,8 @@ export class Bot {
     const st = this.st, W = G.world, k = this.kit, t = G.time;
     if (this.flashUntil > t) { this.path = null; return; }
     const tg = this.target;
-    // ultimate
-    if (k.ult >= 1) {
-      if ((st.char === 'ram' || st.char === 'atlas') && tg) useUlt(this);
-      else if (st.char === 'flits' && (tg || this.mode === 'chase')) useUlt(this);
-      else if (st.char === 'havik' && !tg && this.mem.size === 0) useUlt(this);
-    }
+    // vaardigheid van het personage
+    if (k.ab.n > 0 && !this.trav && !(this.stunUntil > t)) this.useAb(tg);
     // killstreaks direct inzetten
     if (k.streaks.length) { const m = this.freshest(10), pt = m ? m.pos.clone() : this.enemyCenter(); useStreak(this, pt); }
     // genezen
@@ -259,6 +261,33 @@ export class Bot {
       if (st.push) { const c = this.enemyCenter(); dest = W.hotspots.slice().sort((a, b) => a.distanceTo(c) - b.distanceTo(c))[Math.floor(rand(0, 3))]; }
       else dest = pick(W.hotspots);
       this.setPath(dest); this.sprint = st.sprint ? true : this.pos.distanceTo(dest) > 16;
+    }
+  }
+  useAb(tg) {
+    const k = this.kit, t = G.time, W = G.world, p = this.pos, c = k.char;
+    const to = e => new V3(e.pos.x - p.x, 0, e.pos.z - p.z), hd = e => Math.hypot(e.pos.x - p.x, e.pos.z - p.z);
+    const free = (dir, d) => { const q = p.clone().addScaledVector(dir, d); return W.walkable(p, q) && W.clearAt(q.x, q.y + 0.5, q.y + 1.6, q.z, 0.3); };
+    if (c === 'lynx') {
+      // onder vuur: opzij dashen; achter een vijand aan: dichterbij dashen
+      if (tg && t - this.lastHit < 0.6 && Math.random() < 0.7) { const d = to(tg).normalize(), side = new V3(-d.z, 0, d.x).multiplyScalar(Math.random() < 0.5 ? 1 : -1);
+        if (free(side, 5.5)) useAbility(this, { dir: side }); else if (free(side.negate(), 5.5)) useAbility(this, { dir: side }); }
+      else if (!tg && this.mode === 'chase' && this.path && this.path[this.pi] && Math.random() < 0.25) { const n = this.path[this.pi], d = new V3(n.x - p.x, 0, n.z - p.z); if (d.lengthSq() > 0.01 && free(d.normalize(), 5.5)) useAbility(this, { dir: d }); }
+    } else if (c === 'ram') {
+      if (tg && !tg.isDrone && hd(tg) < 9 && hd(tg) > 2 && Math.abs(tg.pos.y - p.y) < 0.6 && W.walkable(p, tg.pos) && Math.random() < 0.6) useAbility(this, { dir: to(tg) });
+    } else if (c === 'flits') {
+      const ceil = W.ceilingAt(p.x, p.z, 0.3, p.y + 2) > p.y + 5;
+      if (ceil && tg && this.hp < 55 && t - this.lastHit < 1 && Math.random() < 0.6) { const d = to(tg).normalize().negate(); useAbility(this, { dir: d }); }
+      else if (ceil && !tg && this.mode === 'chase') { const m = this.freshest(6); if (m && m.pos.y - p.y > 2 && hd(m) < 7) useAbility(this, { dir: to(m) }); }
+    } else if (c === 'havik') {
+      if (!tg && (!this.freshest(3) || this.mode === 'chase' || (this.hold && this.hold.arrived)) && Math.random() < 0.3) useAbility(this);
+    } else if (c === 'atlas') {
+      const low = this.hp < 70 || k.leth.n === 0 || k.tac.n === 0 || G.actors.some(a => a.alive && a !== this && !a.isDrone && a.team === this.team && a.hp < 60 && a.pos.distanceTo(p) < 6);
+      const team = G.actors.filter(a => a.alive && a !== this && !a.isDrone && a.team === this.team && a.pos.distanceTo(p) < 8).length;
+      if (!tg && t - this.lastHit > 1.5 && (low || (team >= 1 && Math.random() < 0.12))) useAbility(this);
+    } else if (c === 'beton') {
+      const h = this.hold;
+      if (tg && !tg.isDrone && hd(tg) > 7 && (t - this.lastHit < 1.5 || (h && h.arrived)) && Math.random() < 0.7) { if (useAbility(this, { dir: to(tg) })) { this.crouch = true; this.wallT = t; } }
+      else if (!tg && h && h.arrived && !h.wall) { h.wall = true; useAbility(this, { dir: new V3(-Math.sin(h.yaw), 0, -Math.cos(h.yaw)) }); }
     }
   }
   followAlly() {
@@ -339,15 +368,19 @@ export class Bot {
     if (this.crouch && speed > 2.4) speed = 2.4;
     speed *= md.speed;
     const L = Math.hypot(wx, wz); if (L > 1) { wx /= L; wz /= L; }
-    this.vel.x = damp(this.vel.x, wx * speed, 10, dt); this.vel.z = damp(this.vel.z, wz * speed, 10, dt);
+    if (this.dashT > 0) { this.dashT -= dt; const v = this.dashT > 0 ? 30 : 6; this.vel.x = this.dashDir.x * v; this.vel.z = this.dashDir.z * v; }
+    else if (this.chargeT > 0) { this.chargeT -= dt; this.vel.x = this.chargeDir.x * 13; this.vel.z = this.chargeDir.z * 13; }
+    else if (this.vy > 0 || (this.boostT && G.time - this.boostT < 1.5 && this.vy !== 0)) { this.vel.x = damp(this.vel.x, wx * speed, 1.5, dt); this.vel.z = damp(this.vel.z, wz * speed, 1.5, dt); }
+    else { this.vel.x = damp(this.vel.x, wx * speed, 10, dt); this.vel.z = damp(this.vel.z, wz * speed, 10, dt); }
     p.x += this.vel.x * dt; p.z += this.vel.z * dt;
-    W.collide(p, R, p.y, 1.75, 0.45);
+    W.collide(p, R, p.y, 1.75, this.vy ? 0.15 : 0.45);
     const g = W.groundAt(p.x, p.z, R * 0.6, p.y + 0.46);
-    if (g > p.y - 0.6 && g > -40) { p.y = damp(p.y, g, 25, dt); this.vy = 0; } else { this.vy = (this.vy || 0) - 16 * dt; p.y += this.vy * dt; if (p.y < g) p.y = g; }
+    if (g > p.y - 0.6 && g > -40 && !(this.vy > 0)) { if (this.vy < -2 && this.boostT) { this.boostT = 0; this.path = null; this.goal = null; this.think = 0; } p.y = damp(p.y, g, 25, dt); this.vy = 0; }
+    else { this.vy = (this.vy || 0) - 16 * dt; p.y += this.vy * dt; if (this.vy > 0) { const c = W.ceilingAt(p.x, p.z, R * 0.8, p.y + 0.5); if (p.y + 1.75 > c) { p.y = c - 1.75; this.vy = 0; } } if (p.y < g) p.y = g; }
     if (p.y < -15) { this.alive = false; G.onKill(null, this, null, false); }
     this.height = this.crouch ? 1.2 : 1.75; this.crouched = this.crouch;
     const hs = Math.hypot(this.vel.x, this.vel.z); this.stepD = (this.stepD || 0) + hs * dt;
-    if (this.stepD > 2.1 && hs > 3) { this.stepD = 0; const d = p.distanceTo(G.cam.position); if (d < (this.perks && this.perks.includes('stil') ? 5 : 18)) sfx('step', p); if (hs > 5) makeNoise(this, 12); }
+    if (this.stepD > 2.1 && hs > 3) { this.stepD = 0; const d = p.distanceTo(G.cam.position), lynx = this.kit && this.kit.char === 'lynx'; if (d < (lynx ? 3.5 : this.perks && this.perks.includes('stil') ? 5 : 18)) sfx(lynx ? 'stepQ' : 'step', p); if (hs > 5 && !lynx) makeNoise(this, 12); }
   }
   startReload(md) { this.reloadT = WEAPONS[this.weaponKey].reload * 1.1 / (md ? md.reload : 1); const a = this.act.reload; a.reset(); a.setEffectiveWeight(1); a.timeScale = CLIPS.Pistol_Reload.duration / this.reloadT; a.play(); }
   fire(tg, Dd, md) {
@@ -358,7 +391,7 @@ export class Bot {
     const eye = this.eye(); const cp = Math.cos(this.pitch);
     const f = new V3(-Math.sin(this.yaw) * cp, Math.sin(this.pitch), -Math.cos(this.yaw) * cp);
     const moving = Math.hypot(this.vel.x, this.vel.z) > 1;
-    const spr = (Wp.spread[1] + 0.6 + (moving ? 0.6 : 0) + this.burst * 0.18) * Dd.spread * this.st.aim * (tg.isPlayer && tg.crouched ? 1.15 : 1) * (this.stunUntil > G.time ? 2.5 : 1) * D;
+    const spr = (Wp.spread[1] + 0.6 + (moving ? 0.6 : 0) + this.burst * 0.18) * Dd.spread * this.st.aim * (tg.isPlayer && tg.crouched ? 1.15 : 1) * (this.stunUntil > G.time ? 2.5 : 1) * (this.smokeTgt ? 2.2 : 1) * (tg.prone ? 1.2 : 1) * D;
     const right = new V3(Math.cos(this.yaw), 0, -Math.sin(this.yaw)), up = new V3().crossVectors(right, f);
     const sd = sp => { const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * Math.tan(sp); return f.clone().addScaledVector(right, Math.cos(a) * r).addScaledVector(up, Math.sin(a) * r).normalize(); };
     const dir = sd(spr);
