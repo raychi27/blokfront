@@ -96,6 +96,12 @@ export function onKillCredit(a) {
   const k = a.kit; if (!k) return;
   k.streak++;
   if (G.match && G.match.def && G.match.def.noStreaks) return;
+  if (a === G.player && G.settings && G.settings.testStreaks) { // testmodus: elke kill geeft alle gekozen killstreaks
+    const add = STREAKS.filter(s => streakSet(a).includes(s.key) && !k.streaks.includes(s.key));
+    for (const s of add) { k.earned.add(s.key); k.streaks.push(s.key); }
+    if (add.length) { sfx('streak'); G.onStreakEarned && G.onStreakEarned(add.length > 1 ? { name: 'Alle killstreaks' } : add[0]); }
+    return;
+  }
   for (const s of STREAKS) if (streakSet(a).includes(s.key) && k.streak >= streakCost(a, s) && !k.earned.has(s.key)) { k.earned.add(s.key); k.streaks.push(s.key); if (a === G.player) { sfx('streak'); G.onStreakEarned && G.onStreakEarned(s); } }
 }
 

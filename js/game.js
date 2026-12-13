@@ -674,6 +674,7 @@ const OPTS = [
   ['assist', 'Richthulp (controller/touch)', 'bool'], ['invertY', 'Y-as omkeren', 'bool'], ['sound', 'Geluid', 'bool'],
   ['gfx', 'Graphics', 'list', ['laag', 'normaal', 'hoog']], ['diff', 'Moeilijkheid bots', 'list', ['easy', 'normal', 'hard']],
   ['events', 'Kaart-events (alarm, storm, stroomstoring, kraan)', 'bool'], ['unlockAll', 'Alles vrijgespeeld (om te testen)', 'bool'],
+  ['testStreaks', 'Killstreaks testen (elke kill = alle gekozen streaks)', 'bool'],
 ];
 const LBL = { easy: 'Makkelijk', normal: 'Normaal', hard: 'Moeilijk', laag: 'Laag', normaal: 'Normaal', hoog: 'Hoog' };
 function adjust(k, d) {
