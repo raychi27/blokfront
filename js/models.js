@@ -5,6 +5,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { buildGun } from './guns.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 export const TEAMS = [
   { name: 'Vanguard', short: 'BLAUW', torso: '#34465a', sleeve: '#3d5268', pants: '#29323d', accent: '#3fd6ff', css: '#4fc8ff' },
@@ -97,7 +98,8 @@ export function makeSoldier(team, weaponKey, char) {
   // uitrusting vastmaken in de rustpose (wereldpositie blijft behouden)
   const M = gm(team), wp = b => b.getWorldPosition(new THREE.Vector3());
   const head = wp(bones.Head), chest = wp(bones.spine_03), sp2 = wp(bones.spine_01);
-  const add = (geo, mat, pos, bone, rot) => { const m = new THREE.Mesh(geo, mat); m.position.copy(pos); if (rot) m.rotation.set(...rot); m.castShadow = true; root.add(m); m.updateMatrixWorld(); bone.attach(m); return m; };
+  const gear = [];
+  const add = (geo, mat, pos, bone, rot) => { const m = new THREE.Mesh(geo, mat); gear.push(m); m.position.copy(pos); if (rot) m.rotation.set(...rot); m.castShadow = true; root.add(m); m.updateMatrixWorld(); bone.attach(m); return m; };
   const helmG = new THREE.SphereGeometry(0.135, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.55);
   add(helmG, M.helm, head.clone().add(new THREE.Vector3(0, 0.07, -0.005)), bones.Head);
   add(new THREE.TorusGeometry(0.134, 0.012, 6, 20), M.dark, head.clone().add(new THREE.Vector3(0, 0.055, -0.005)), bones.Head, [Math.PI / 2, 0, 0]);
@@ -114,6 +116,14 @@ export function makeSoldier(team, weaponKey, char) {
   if (char === 'ram') for (const s of ['l', 'r']) { const u = wp(bones['upperarm_' + s]); add(rbox(0.13, 0.08, 0.15, 0.03), M.helm, u.clone().add(new THREE.Vector3(0, 0.06, 0)), bones['upperarm_' + s]); }
   if (char === 'havik') { add(new THREE.CylinderGeometry(0.006, 0.006, 0.3, 5), M.dark, head.clone().add(new THREE.Vector3(-0.09, 0.25, -0.05)), bones.Head); add(rbox(0.03, 0.03, 0.03, 0.01), M.visor, head.clone().add(new THREE.Vector3(-0.09, 0.4, -0.05)), bones.Head); }
   if (char === 'atlas') { add(rbox(0.32, 0.4, 0.18, 0.05), M.pouch, chest.clone().add(new THREE.Vector3(0, -0.02, -0.25)), bones.spine_03); add(rbox(0.28, 0.03, 0.02, 0.01), M.visor, chest.clone().add(new THREE.Vector3(0, 0.12, -0.35)), bones.spine_03); }
+  // uitrusting per bot en materiaal samenvoegen: veel minder tekenopdrachten per soldaat
+  const groups = new Map();
+  for (const m of gear) { const k = m.parent.uuid + '|' + m.material.uuid; let g = groups.get(k); if (!g) groups.set(k, g = { bone: m.parent, mat: m.material, list: [] }); g.list.push(m); }
+  for (const g of groups.values()) {
+    const geos = g.list.map(m => { m.updateMatrix(); let geo = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone(); for (const a of Object.keys(geo.attributes)) if (a !== 'position' && a !== 'normal') geo.deleteAttribute(a); geo.applyMatrix4(m.matrix); return geo; });
+    for (const m of g.list) g.bone.remove(m);
+    const merged = new THREE.Mesh(mergeGeometries(geos), g.mat); merged.castShadow = true; g.bone.add(merged); geos.forEach(x => x.dispose());
+  }
   // gloed door muren (ping / röntgen): dezelfde huid, rood, zonder dieptetest
   const glowMat = new THREE.MeshBasicMaterial({ color: '#ff2a1a', transparent: true, opacity: 0.55, depthTest: false, depthWrite: false, fog: false });
   const glow = [];

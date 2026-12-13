@@ -10,7 +10,7 @@ const keys = {}; let mdx = 0, mdy = 0, mouseFire = false, mouseAds = false, whee
 const edge = { jump: false, crouch: false, reload: false, swap: false, pause: false, slot: -1, tac: false, leth: false, ult: false, streak: false };
 let sprintToggle = false, padPrev = [], padLook = { x: 0, y: 0 };
 const touch = { move: { x: 0, y: 0 }, look: { x: 0, y: 0 }, fire: false, ads: false, sprint: false };
-export const isTouch = matchMedia('(pointer:coarse)').matches && !matchMedia('(any-pointer:fine)').matches;
+export const isTouch = matchMedia('(pointer:coarse)').matches && (navigator.maxTouchPoints > 0 || 'ontouchstart' in window);
 
 export function initInput(canvas, onMenuNav) {
   window.addEventListener('keydown', e => {
@@ -107,6 +107,7 @@ export function pollInput(dt) {
     I.pad = p;
   } else I.pad = null;
   // --- aanraakscherm ---
+  if (G.state !== 'play') touchReset();
   if (isTouch) {
     if (touch.move.x || touch.move.y) { mx = touch.move.x; my = touch.move.y; }
     lx += touch.look.x * 0.0042 * S.touchSens; ly += touch.look.y * 0.0042 * S.touchSens; touch.look.x = touch.look.y = 0;
@@ -123,25 +124,27 @@ export function rumble(strong, weak, ms) {
 }
 
 // ------------- aanraakbesturing -------------
+let touchReset = () => {};
 function setupTouch() {
   const tc = $('tc'); if (!tc) return;
   const zoneL = $('tzL'), zoneR = $('tzR'), joy = $('joy'), knob = $('knob');
   let jId = null, jx = 0, jy = 0, lId = null, lx = 0, ly = 0;
   const R = 56;
-  zoneL.addEventListener('pointerdown', e => { if (jId !== null) return; jId = e.pointerId; zoneL.setPointerCapture(e.pointerId); const r = tc.getBoundingClientRect(); jx = e.clientX; jy = e.clientY; joy.style.left = (e.clientX - r.left) + 'px'; joy.style.top = (e.clientY - r.top) + 'px'; joy.classList.add('on'); I.mode = 'touch'; });
+  touchReset = () => { if (jId !== null || touch.move.x || touch.move.y) { jId = null; touch.move.x = touch.move.y = 0; knob.style.transform = ''; joy.classList.remove('on', 'sprint'); } lId = null; touch.fire = false; };
+  zoneL.addEventListener('pointerdown', e => { e.preventDefault(); jId = e.pointerId; zoneL.setPointerCapture(e.pointerId); const r = tc.getBoundingClientRect(); jx = e.clientX; jy = e.clientY; joy.style.left = (e.clientX - r.left) + 'px'; joy.style.top = (e.clientY - r.top) + 'px'; joy.classList.add('on'); I.mode = 'touch'; });
   zoneL.addEventListener('pointermove', e => { if (e.pointerId !== jId) return; let dx = e.clientX - jx, dy = e.clientY - jy; const l = Math.hypot(dx, dy); if (l > R) { dx *= R / l; dy *= R / l; if (l > R * 1.6) { jx = e.clientX - dx * 1.0; jy = e.clientY - dy * 1.0; } } touch.move.x = dx / R; touch.move.y = -dy / R; knob.style.transform = `translate(${dx}px,${dy}px)`; joy.classList.toggle('sprint', touch.move.y > 0.88 && Math.hypot(touch.move.x, touch.move.y) > 0.92); });
   const endJ = e => { if (e.pointerId !== jId) return; jId = null; touch.move.x = touch.move.y = 0; knob.style.transform = ''; joy.classList.remove('on', 'sprint'); };
-  zoneL.addEventListener('pointerup', endJ); zoneL.addEventListener('pointercancel', endJ);
-  zoneR.addEventListener('pointerdown', e => { if (lId !== null) return; lId = e.pointerId; zoneR.setPointerCapture(e.pointerId); lx = e.clientX; ly = e.clientY; I.mode = 'touch'; });
+  zoneL.addEventListener('pointerup', endJ); zoneL.addEventListener('pointercancel', endJ); zoneL.addEventListener('lostpointercapture', endJ);
+  zoneR.addEventListener('pointerdown', e => { e.preventDefault(); lId = e.pointerId; zoneR.setPointerCapture(e.pointerId); lx = e.clientX; ly = e.clientY; I.mode = 'touch'; });
   zoneR.addEventListener('pointermove', e => { if (e.pointerId !== lId) return; touch.look.x += e.clientX - lx; touch.look.y += e.clientY - ly; lx = e.clientX; ly = e.clientY; });
-  const endL = e => { if (e.pointerId === lId) lId = null; }; zoneR.addEventListener('pointerup', endL); zoneR.addEventListener('pointercancel', endL);
+  const endL = e => { if (e.pointerId === lId) lId = null; }; zoneR.addEventListener('pointerup', endL); zoneR.addEventListener('pointercancel', endL); zoneR.addEventListener('lostpointercapture', endL);
   // knoppen; de vuurknop kan ook slepen om te richten
   const btn = (id, down, up, drag) => {
     const el = $(id); let pid = null, px = 0, py = 0;
     el.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); pid = e.pointerId; el.setPointerCapture(e.pointerId); px = e.clientX; py = e.clientY; el.classList.add('down'); I.mode = 'touch'; down(); });
     el.addEventListener('pointermove', e => { if (e.pointerId !== pid || !drag) return; touch.look.x += e.clientX - px; touch.look.y += e.clientY - py; px = e.clientX; py = e.clientY; });
     const end = e => { if (e.pointerId !== pid) return; pid = null; el.classList.remove('down'); up && up(); };
-    el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+    el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end); el.addEventListener('lostpointercapture', end);
   };
   btn('tFire', () => { touch.fire = true; }, () => { touch.fire = false; }, true);
   btn('tFire2', () => { touch.fire = true; }, () => { touch.fire = false; }, true);

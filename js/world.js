@@ -279,7 +279,7 @@ export function buildNexus(scene) {
     for (let i = 0; i < 5; i++) { const r = new THREE.Mesh(new THREE.TorusGeometry(2.05, 0.12, 8, 32), M.trim); r.rotation.x = Math.PI / 2; r.position.y = 0.6 + i * 1.7; core.add(r); }
     for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2; const b = new THREE.Mesh(new THREE.BoxGeometry(0.5, HH, 0.4), M.panel); b.position.set(Math.cos(a) * 2.05, HH / 2, Math.sin(a) * 2.05); b.rotation.y = -a; core.add(b); }
     const base = new THREE.Mesh(new THREE.CylinderGeometry(2.8, 3, 0.6, 24), M.dark); base.position.y = 0.3; core.add(base);
-    core.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } }); scene.add(core); W.reactorGlow = glow;
+    core.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } }); core.remove(glow); scene.add(core); bakeStatic(core, scene, true); glow.position.add(core.position); scene.add(glow); W.reactorGlow = glow;
     box(-1.9, 0, -1.9, 1.9, HH, 1.9, null); box(-2.8, 0, -2.8, 2.8, 0.6, 2.8, null, { floor: true });
     const L = new THREE.PointLight('#5ee7ff', 30, 18, 1.6); L.position.set(0, 3, 0); scene.add(L);
   }
@@ -337,7 +337,7 @@ export function buildNexus(scene) {
     const nose = new THREE.Mesh(new THREE.ConeGeometry(1.4, 2.4, 4), M.dark); nose.rotation.z = s * Math.PI / 2; nose.position.set(-s * 3.6, 2.4, 0); ship.add(nose);
     for (const z of [-2.4, 2.4]) { const e = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 2, 12), M.dark); e.rotation.z = Math.PI / 2; e.position.set(s * 1.5, 2.6, z); ship.add(e); const fl = new THREE.Mesh(new THREE.CircleGeometry(0.45, 12), acc); fl.rotation.y = s * Math.PI / 2; fl.position.set(s * 2.52, 2.6, z); ship.add(fl); }
     for (const [x, z] of [[-1.8, -1.2], [1.8, -1.2], [-1.8, 1.2], [1.8, 1.2]]) { const l = new THREE.Mesh(new THREE.BoxGeometry(0.15, 1.6, 0.15), M.trim); l.position.set(x, 0.8, z); ship.add(l); }
-    ship.position.set(s * 26.5, 0, 0); ship.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } }); scene.add(ship);
+    ship.position.set(s * 26.5, 0, 0); scene.add(ship); bakeStatic(ship, scene, true);
     box(s * 26.5 - 2.5, 1.6, -1.6, s * 26.5 + 2.5, 3.2, 1.6, null);
     for (const [x, z] of [[-1.8, -1.2], [1.8, -1.2], [-1.8, 1.2], [1.8, 1.2]]) box(s * 26.5 + x - 0.1, 0, z - 0.1, s * 26.5 + x + 0.1, 1.6, z + 0.1, null);
     crate(s * 23, -6); crate(s * 23, 6); crate(s * 28.5, -7.5); crate(s * 28.5, 7.5, 1.1);
@@ -412,6 +412,13 @@ function buildNav(W) {
 }
 
 // ---------------- lucht en omgeving ----------------
+// statische groep samenvoegen tot één mesh per materiaal (minder tekenopdrachten)
+export function bakeStatic(group, scene, shadow) {
+  group.updateMatrixWorld(true); const by = new Map();
+  group.traverse(o => { if (o.isMesh) { let g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone(); for (const a of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(a)) g.deleteAttribute(a); if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2)); g.applyMatrix4(o.matrixWorld); let l = by.get(o.material); if (!l) by.set(o.material, l = []); l.push(g); } });
+  if (group.parent) group.parent.remove(group);
+  for (const [mat, list] of by) { const m = new THREE.Mesh(mergeGeometries(list), mat); m.castShadow = shadow; m.receiveShadow = true; m.matrixAutoUpdate = false; scene.add(m); list.forEach(g => g.dispose()); }
+}
 export function buildSky(scene) {
   const skyM = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false,
     uniforms: { top: { value: new THREE.Color('#1b1f3d') }, mid: { value: new THREE.Color('#7a4a6a') }, hor: { value: new THREE.Color('#e89a6a') }, sun: { value: new V3(-0.6, 0.18, -0.78).normalize() } },
@@ -428,7 +435,8 @@ export function buildSky(scene) {
   const sky = new THREE.Mesh(new THREE.SphereGeometry(400, 32, 16), skyM); sky.renderOrder = -1; scene.add(sky);
   // bergen in de verte
   const mm = new THREE.MeshStandardMaterial({ color: '#6a3f35', roughness: 1, flatShading: true });
-  for (let i = 0; i < 36; i++) { const a = i / 36 * Math.PI * 2, r = rand(90, 140), h = rand(10, 34); const m = new THREE.Mesh(new THREE.ConeGeometry(rand(16, 30), h, 6), mm); m.position.set(Math.cos(a) * r, h / 2 - 3, Math.sin(a) * r); m.rotation.y = rand(0, 3); scene.add(m); }
+  const mg = new THREE.Group(); for (let i = 0; i < 36; i++) { const a = i / 36 * Math.PI * 2, r = rand(90, 140), h = rand(10, 34); const m = new THREE.Mesh(new THREE.ConeGeometry(rand(16, 30), h, 6), mm); m.position.set(Math.cos(a) * r, h / 2 - 3, Math.sin(a) * r); m.rotation.y = rand(0, 3); mg.add(m); }
+  bakeStatic(mg, scene, false);
   const gnd = new THREE.Mesh(new THREE.PlaneGeometry(600, 600), new THREE.MeshStandardMaterial({ map: (() => { const t = TEX.dust.clone(); t.needsUpdate = true; t.repeat.set(150, 150); return t; })(), roughness: 1 }));
   gnd.rotation.x = -Math.PI / 2; gnd.position.y = -0.45; scene.add(gnd);
   return sky;

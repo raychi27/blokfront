@@ -60,9 +60,23 @@ async function boot() {
   requestAnimationFrame(frame);
 }
 const frameWait = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+// automatische resolutie: zakt als de beeldjes te traag komen, stijgt weer als er ruimte is
+const AQ = { scale: 1, acc: 0, n: 0, slow: 0, maxPr: 1 };
+function basePr() { const g = GFX[G.settings.gfx] || GFX.normaal; return Math.min(window.devicePixelRatio || 1, isTouch ? Math.min(g.pr, 1.25) : g.pr); }
+function adaptQuality(rawDt) {
+  if (G.state !== 'play' || rawDt > 0.5) { AQ.acc = AQ.n = 0; return; }
+  AQ.acc += rawDt; AQ.n++; if (AQ.acc < 1.2) return;
+  const fps = AQ.n / AQ.acc; AQ.acc = 0; AQ.n = 0;
+  let sc = AQ.scale;
+  if (fps < 45) sc = Math.max(0.5, sc - (fps < 30 ? 0.15 : 0.08)); else if (fps > 57 && sc < 1) sc = Math.min(1, sc + 0.05);
+  AQ.slow = fps < 40 && sc <= 0.5 ? AQ.slow + 1 : 0;
+  // nog steeds te traag op de laagste resolutie: schaduwen minder vaak bijwerken
+  renderer.shadowMap.autoUpdate = AQ.slow < 2;
+  if (sc !== AQ.scale) { AQ.scale = sc; renderer.setPixelRatio(Math.max(0.5, basePr() * sc)); resize(); }
+}
 function applyGfx() {
   const g = GFX[G.settings.gfx] || GFX.normaal;
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, g.pr));
+  renderer.setPixelRatio(Math.max(0.5, basePr() * AQ.scale));
   renderer.shadowMap.enabled = g.shadow > 0; sun.castShadow = g.shadow > 0;
   if (g.shadow) { sun.shadow.mapSize.set(g.shadow, g.shadow); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } }
   scene.traverse(o => { if (o.material) o.material.needsUpdate = true; });
@@ -197,6 +211,11 @@ function buildMinimap() {
   }
   miniBase = { c, S }; mini = $('mini');
 }
+// DOM alleen aanpassen als de waarde echt verandert (scheelt veel haperingen op iPad/Safari)
+let miniT = 0;
+function setT(el, v) { v = String(v); if (el._t !== v) { el._t = v; el.textContent = v; } }
+function setV(el, p, v) { v = String(v); const k = '_v' + p; if (el[k] !== v) { el[k] = v; el.style.setProperty(p, v); } }
+function setS(el, p, v) { v = String(v); const k = '_s' + p; if (el[k] !== v) { el[k] = v; el.style[p] = v; } }
 function drawMinimap() {
   const ctx = mini.getContext('2d'), w = mini.width, b = W.bounds, S = miniBase.S, zoom = w / (30 * S);
   ctx.save(); ctx.clearRect(0, 0, w, w);
@@ -218,29 +237,29 @@ function drawMinimap() {
 const tagEls = new Map(); const pv = new V3();
 function updateHUD() {
   const M = G.match, P = player, S = P.slot, Wp = P.W;
-  $('sA').textContent = M.score[0]; $('sB').textContent = M.score[1];
-  $('bA').style.width = (M.score[0] / M.limit * 100) + '%'; $('bB').style.width = (M.score[1] / M.limit * 100) + '%';
-  const t = Math.ceil(M.time); $('timer').textContent = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
-  $('wname').textContent = Wp.name; $('amag').textContent = S.mag; $('ares').textContent = S.reserve;
+  setT($('sA'), M.score[0]); setT($('sB'), M.score[1]);
+  setS($('bA'), 'width', (M.score[0] / M.limit * 100) + '%'); setS($('bB'), 'width', (M.score[1] / M.limit * 100) + '%');
+  const t = Math.ceil(M.time); setT($('timer'), `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`);
+  setT($('wname'), Wp.name); setT($('amag'), S.mag); setT($('ares'), S.reserve);
   $('amag').classList.toggle('low', S.mag <= Wp.mag * 0.25);
-  $('hpb').style.width = P.hp + '%';
-  $('vig').style.opacity = P.alive ? clamp((70 - P.hp) / 60, 0, 0.85) : 0;
+  setS($('hpb'), 'width', P.hp + '%');
+  setS($('vig'), 'opacity', P.alive ? clamp((70 - P.hp) / 60, 0, 0.85) : 0);
   const hint = P.alive && P.reloadT < 0 && S.mag <= Wp.mag * 0.25 ? (S.reserve > 0 ? 'HERLADEN' : 'GEEN MUNITIE') : '';
-  $('hint').textContent = hint;
+  setT($('hint'), hint);
   // dynamisch richtkruis: opening volgt de spreiding
   const spr = lerp(Wp.spread[0], Wp.spread[1], P.adsK) * (Math.hypot(P.vel.x, P.vel.z) > 1 ? 1.35 : 1) * (P.onGround ? 1 : 2.2) + P.bloom;
   const px = Math.tan(spr * Math.PI / 180) / Math.tan(cam.fov * Math.PI / 360) * innerHeight / 2;
-  const cr = $('cross'); cr.style.setProperty('--g', Math.max(6, px) + 'px'); cr.style.opacity = P.alive ? (1 - P.adsK) * (P.sprinting ? 0.15 : 1) : 0;
-  if (P.alive) $('respawn').textContent = ''; else $('respawn').textContent = `Terug in ${Math.max(0, P.respawnAt - G.time).toFixed(1)}`;
+  const cr = $('cross'); setV(cr, '--g', Math.round(Math.max(6, px)) + 'px'); setS(cr, 'opacity', P.alive ? (1 - P.adsK) * (P.sprinting ? 0.15 : 1) : 0);
+  if (P.alive) setT($('respawn'), ''); else setT($('respawn'), `Terug in ${Math.max(0, P.respawnAt - G.time).toFixed(1)}`);
   // namen boven teamgenoten
   for (const a of G.bots) {
     let el = tagEls.get(a); if (!el) { el = document.createElement('div'); el.className = 'tag'; $('tags').appendChild(el); tagEls.set(a, el); }
     const show = a.alive && a.team === player.team;
-    if (show) { pv.set(a.pos.x, a.pos.y + 2.05, a.pos.z).project(cam); if (pv.z > 1) { el.style.display = 'none'; continue; }
-      el.style.display = 'block'; el.textContent = a.name; el.style.color = TEAMS[a.team].css; el.style.transform = `translate(${(pv.x + 1) / 2 * innerWidth}px,${(1 - pv.y) / 2 * innerHeight}px) translate(-50%,-100%)`; }
-    else el.style.display = 'none';
+    if (show) { pv.set(a.pos.x, a.pos.y + 2.05, a.pos.z).project(cam); if (pv.z > 1) { setS(el, 'display', 'none'); continue; }
+      setS(el, 'display', 'block'); setT(el, a.name); setS(el, 'color', TEAMS[a.team].css); setS(el, 'transform', `translate(${(pv.x + 1) / 2 * innerWidth}px,${(1 - pv.y) / 2 * innerHeight}px) translate(-50%,-100%)`); }
+    else setS(el, 'display', 'none');
   }
-  drawMinimap();
+  if (++miniT % 3 === 0) drawMinimap();
   const showBoard = I.board || (I.pad && I.pad.buttons[8] && I.pad.buttons[8].pressed);
   $('board').classList.toggle('show', !!showBoard); if (showBoard) $('board').innerHTML = boardHTML();
 }
@@ -256,28 +275,28 @@ function updateAbilityHUD() {
   const P = player, k = P.kit; if (!k) return;
   const slot = (id, s, defs) => {
     const el = $(id), d = defs[s.key];
-    el.querySelector('.ic').textContent = d.icon; el.querySelector('.n').textContent = s.n;
-    el.style.setProperty('--p', (s.n >= s.max ? 1 : s.prog) * 360 + 'deg'); el.classList.toggle('empty', s.n === 0);
+    setT(el.querySelector('.ic'), d.icon); setT(el.querySelector('.n'), s.n);
+    setV(el, '--p', Math.round((s.n >= s.max ? 1 : s.prog) * 360) + 'deg'); el.classList.toggle('empty', s.n === 0);
     el.classList.toggle('c4', s.key === 'c4' && k.c4.length > 0);
   };
   slot('eqTac', k.tac, TACS); slot('eqLeth', k.leth, LETHS);
-  if (isTouch) { $('tTac').firstChild.textContent = TACS[k.tac.key].icon; $('tLeth').firstChild.textContent = k.c4.length ? '💥' : LETHS[k.leth.key].icon; $('tUlt').classList.toggle('act', k.ult >= 1); $('tStreak').style.opacity = k.streaks.length ? 1 : 0.35; }
+  if (isTouch) { setT($('tTac').firstChild, TACS[k.tac.key].icon); setT($('tLeth').firstChild, k.c4.length ? '💥' : LETHS[k.leth.key].icon); $('tUlt').classList.toggle('act', k.ult >= 1); setS($('tStreak'), 'opacity', k.streaks.length ? 1 : 0.35); }
   const ch = CHARS[k.char], u = $('ult'), act = ultActive(P);
-  u.style.setProperty('--p', (act ? (k.ultUntil - G.time) / 10 : k.ult) * 360 + 'deg'); u.style.setProperty('--c', ch.color);
+  setV(u, '--p', Math.round((act ? (k.ultUntil - G.time) / 10 : k.ult) * 360) + 'deg'); setV(u, '--c', ch.color);
   u.classList.toggle('ready', k.ult >= 1 && !act); u.classList.toggle('act', act);
-  $('ultIc').textContent = ch.icon; $('ultPct').textContent = act ? Math.ceil(k.ultUntil - G.time) + 's' : k.ult >= 1 ? 'KLAAR' : Math.floor(k.ult * 100) + '%';
+  setT($('ultIc'), ch.icon); setT($('ultPct'), act ? Math.ceil(k.ultUntil - G.time) + 's' : k.ult >= 1 ? 'KLAAR' : Math.floor(k.ult * 100) + '%');
   // killstreaks
   let h = `<div class="ksn">${k.streak} OP RIJ</div>`;
   for (const st of STREAKS) { const ready = k.streaks.includes(st.key); h += `<div class="ks ${ready ? 'ready' : ''} ${k.earned.has(st.key) && !ready ? 'used' : ''}"><b>${st.icon}</b><span>${st.name}</span><i>${st.kills}</i></div>`; }
   if (h !== updateAbilityHUD.last) { $('streaks').innerHTML = h; updateAbilityHUD.last = h; }
   // schermeffecten
   const t = G.time;
-  $('flashOv').style.opacity = P.flashUntil > t ? Math.min(1, (P.flashUntil - t) / 1.2) * (0.55 + 0.45 * (P.flashAmt || 1)) : 0;
-  $('stunOv').style.opacity = P.stunUntil > t ? Math.min(1, (P.stunUntil - t) / 1) * 0.8 : 0;
-  const ov = $('ultOv'); ov.style.opacity = act ? 0.9 : 0; if (act) ov.className = 'u-' + k.char;
-  const smoke = G.smokes.some(sm => sm.r > 1 && sm.p.distanceTo(cam.position) < sm.r * 0.9); $('smokeOv').style.opacity = smoke ? 0.75 : 0;
+  setS($('flashOv'), 'opacity', P.flashUntil > t ? Math.min(1, (P.flashUntil - t) / 1.2) * (0.55 + 0.45 * (P.flashAmt || 1)) : 0);
+  setS($('stunOv'), 'opacity', P.stunUntil > t ? Math.min(1, (P.stunUntil - t) / 1) * 0.8 : 0);
+  const ov = $('ultOv'); setS(ov, 'opacity', act ? 0.9 : 0); if (act && ov.className !== 'u-' + k.char) ov.className = 'u-' + k.char;
+  const smoke = G.smokes.some(sm => sm.r > 1 && sm.p.distanceTo(cam.position) < sm.r * 0.9); setS($('smokeOv'), 'opacity', smoke ? 0.75 : 0);
   const scanA = G.scan && G.scan[P.team] > t, scanE = G.scan && G.scan[1 - P.team] > t;
-  $('status').innerHTML = (scanA ? '<span class="ok">◬ SCANNER ACTIEF</span>' : '') + (scanE ? '<span class="bad">◬ VIJANDELIJKE SCANNER</span>' : '') + (P.stimUntil > t ? '<span class="ok">✚ STIM</span>' : '');
+  { const st = (scanA ? '<span class="ok">◬ SCANNER ACTIEF</span>' : '') + (scanE ? '<span class="bad">◬ VIJANDELIJKE SCANNER</span>' : '') + (P.stimUntil > t ? '<span class="ok">✚ STIM</span>' : ''); if (st !== updateAbilityHUD.st) { updateAbilityHUD.st = st; $('status').innerHTML = st; } }
 }
 G.onUltReady = () => popup(`${CHARS[player.kit.char].ult.toUpperCase()} KLAAR`);
 G.onUlt = c => banner(CHARS[c].ult.toUpperCase(), CHARS[c].ultDesc);
@@ -368,9 +387,11 @@ function updatePadBadge() {
 
 // ---------------- hoofdlus ----------------
 let menuT = 0;
+let frameNo = 0;
 function frame() {
   requestAnimationFrame(frame);
-  clock.update(); const dt = Math.min(0.05, clock.getDelta());
+  clock.update(); const rawDt = clock.getDelta(), dt = Math.min(0.05, rawDt); adaptQuality(rawDt);
+  if (!renderer.shadowMap.autoUpdate && (++frameNo % 3 === 0)) renderer.shadowMap.needsUpdate = true;
   pollInput(dt);
   document.body.classList.toggle('pad', I.mode === 'pad'); document.body.classList.toggle('touch', isTouch && I.mode !== 'pad');
   if (I.pause) { if (G.state === 'play') pause(); else if (G.state === 'paused' && panel === 'pause') resume(); }
@@ -410,5 +431,5 @@ boot().then(() => { bootDone = true; }, e => showBootError((e && e.message) || S
 // hulp voor testen in de console
 import * as PM from './player.js';
 import * as AB from './abilities.js';
-window.__bf = { G, actions, I, PM, THREE, AB };
+window.__bf = { G, actions, I, PM, THREE, AB, get renderer() { return renderer; }, get scene() { return scene; } };
 window.__bf.sim = (n, dt = 1 / 30) => { for (let i = 0; i < n && G.state === 'play'; i++) { G.time += dt; for (const a of G.actors) if (a.alive && a.kit) updateKit(a, dt); player.update(dt); for (const b of G.bots) b.update(dt); updateAbilities(dt); updateMatch(dt); updateFx(dt); } };
