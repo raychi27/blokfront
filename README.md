@@ -15,6 +15,9 @@ Een 3D-shooter in de browser, gemaakt met [three.js](https://threejs.org).
 - **Toetsenbord + muis:** WASD lopen, muis richten/schieten, Q tactisch, G dodelijk, Z vaardigheid, X killstreak, R herladen, E wisselen.
 - **Touch (iPad/telefoon):** linkerkant lopen, rechterkant kijken, knoppen op het scherm.
 
+## Agent-team (ontwikkeling)
+Drie AI-agents voor Claude Code helpen bij de ontwikkeling: een **QA-agent** (testen en bugs), een **Research-agent** (ideeën) en een **Balancing-agent** (balans). Ze geven alleen adviezen; de maker beslist. Zie `docs/agents/HANDLEIDING.md`.
+
 ## Credits
 - three.js — MIT-licentie (zie `lib/THREE-LICENSE`).
 - Soldaatmodel en animaties: Universal Animation Library door Quaternius — CC0.
